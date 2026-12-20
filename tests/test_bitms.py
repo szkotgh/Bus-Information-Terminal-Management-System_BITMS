@@ -129,6 +129,14 @@ class BitmsTests(unittest.TestCase):
         change('save', 2, item_id=second_id, **dict(row, order_id=2, value1='복사본'))
         self.assertEqual(screens('second')[0]['value1'], '복사본')
         self.assertEqual(screens()[0]['value1'], '공유')
+        page = self.client.get(path + '?preset=2').text
+        self.assertIn('value="2" selected>독립</option>', page)
+        controls = ['id="presetSelect"', '>화면 관리</h4>', '>화면 추가</button>',
+                    'id="screenShowList"', '>복사본</td>', 'id="deploy-title"', 'id="deploy"']
+        positions = [page.index(control) for control in controls]
+        self.assertEqual(positions, sorted(positions))
+        self.assertRegex(page, r'name="terminal_id" value="2" checked')
+        self.assertNotRegex(page, r'name="terminal_id" value="1" checked')
         change('remove', 2, item_id=second_id)
         self.assertEqual(len(screens('second')), 1)
         change('assign', 2)

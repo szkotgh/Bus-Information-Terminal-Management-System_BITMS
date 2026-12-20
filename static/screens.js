@@ -1,6 +1,38 @@
 (() => {
     const {types, items} = JSON.parse(document.getElementById('screen-data').textContent);
     const root = document.querySelector('.screens');
+    const preset = root.querySelector('#presetSelect');
+    preset.addEventListener('change', () => {
+        const url = new URL(location.href);
+        url.searchParams.set('preset', preset.value);
+        location.assign(url);
+    });
+    // Keep history navigation in sync with the server-rendered rows.
+    window.addEventListener('pageshow', () => {
+        if (!preset.disabled) preset.selectedIndex = Array.from(preset.options).findIndex(option => option.defaultSelected);
+    });
+
+    const deploy = root.querySelector('#deploy');
+    if (deploy) {
+        const all = deploy.querySelector('#selectAll');
+        const devices = Array.from(deploy.querySelectorAll('[name=terminal_id]'));
+        const submit = deploy.querySelector('button');
+        function updateSelection() {
+            const count = devices.filter(input => input.checked).length;
+            all.checked = count === devices.length;
+            all.indeterminate = count > 0 && !all.checked;
+            deploy.querySelector('#selection').textContent = `총 ${devices.length}대 중 ${count}대 선택`;
+            const clear = !count && devices.some(input => input.defaultChecked);
+            submit.textContent = clear ? '배포 해제' : '화면 배포';
+            submit.disabled = !count && !clear;
+        }
+        deploy.addEventListener('change', event => {
+            if (event.target === all) devices.forEach(input => input.checked = all.checked);
+            updateSelection();
+        });
+        window.addEventListener('pageshow', updateSelection);
+    }
+
     const edit = root.querySelector('#edit');
     const fields = edit?.querySelector('form').elements;
     const help = {
@@ -17,7 +49,7 @@
             const input = fields['value' + (i + 1)];
             const hidden = !label || (i === 0 && command === 'text');
             input.parentElement.hidden = input.disabled = hidden;
-            input.previousElementSibling.textContent = label;
+            input.previousElementSibling.textContent = `값${i + 1} (${label})`;
             input.required = !hidden && !(i === 1 && command === 'bus_station_arrival');
             const repeat = i === 2 && command !== 'everline';
             input.type = repeat ? 'number' : 'text';
@@ -33,33 +65,28 @@
 
     fields?.command.addEventListener('change', () => setType());
     root.addEventListener('click', event => {
-        const button = event.target.closest('button');
-        if (!button) return;
-        const data = button.dataset;
-        if ('close' in data) return button.closest('dialog').close();
-        let id = data.open;
-        if (data.item) {
-            const row = items.find(i => String(i.id) === data.item);
-            document.getElementById('edit-title').textContent = row ? '화면 편집' : '화면 추가';
-            fields.item_id.value = row?.id || '';
-            fields.command.value = row?.command || 'bus_station_arrival';
-            fields.order_id.value = row?.order_id ?? ((items.at(-1)?.order_id || 0) + 1);
-            fields.desc.value = row?.desc || '';
-            fields.value4.value = row?.value4 || 5;
-            fields.is_active.checked = !row || !!row.is_active;
-            setType(row);
-            id = 'edit';
-        }
-        if (data.remove) {
-            const row = items.find(i => String(i.id) === data.remove);
+        if (event.target.closest('form')) return;
+        const target = event.target.closest('[data-item]');
+        if (!target) return;
+        const row = items.find(i => String(i.id) === target.dataset.item);
+        document.getElementById('edit-title').textContent = row ? '화면 정보 수정' : '화면 추가';
+        fields.item_id.value = row?.id || '';
+        fields.command.value = row?.command || 'bus_station_arrival';
+        fields.order_id.value = row?.order_id ?? ((items.at(-1)?.order_id || 0) + 1);
+        fields.desc.value = row?.desc || '';
+        fields.value4.value = row?.value4 || 5;
+        fields.is_active.checked = !row || !!row.is_active;
+        setType(row);
+        edit.querySelector('[data-bs-target="#remove"]').hidden = !row;
+        if (row) {
             root.querySelector('#remove [name=item_id]').value = row.id;
             document.getElementById('remove-name').textContent = row.desc;
-            id = 'remove';
         }
-        if (!id) return;
-        const dialog = document.getElementById(id);
-        dialog.querySelector('.form-error').textContent = '';
-        dialog.showModal();
+        bootstrap.Modal.getOrCreateInstance(edit).show();
+    });
+
+    root.addEventListener('show.bs.modal', event => {
+        event.target.querySelector('.form-error').textContent = '';
     });
 
     root.addEventListener('submit', async event => {
