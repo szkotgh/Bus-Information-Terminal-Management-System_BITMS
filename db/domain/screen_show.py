@@ -1,161 +1,116 @@
+"""Shared playlists and the terminal-specific projection used by BITP."""
+from contextlib import closing
+import sqlite3
+
 import db
-import db.domain.terminal as db_terminal
-import db.domain.screen_preset as db_screen_preset
-import modules.constants as constants
+from modules.screen_types import preset_info
 
 
-def _add_preset_info_to_screen_show(screen_show):
-    screen_show_dict = dict(screen_show) if not isinstance(
-        screen_show, dict) else screen_show
-    preset_info_result = db_screen_preset.get_screen_preset_by_id(
-        screen_show_dict['screen_preset_id'])
-    if preset_info_result.success and preset_info_result.data:
-        screen_show_dict['preset_info'] = dict(preset_info_result.data)
-    return screen_show_dict
+def management_view(selected):
+    with closing(db.get_db_connection()) as conn:
+        playlists = conn.execute("""
+            SELECT p.*, COUNT(i.id) AS total,
+                (SELECT COUNT(*) FROM terminal_playlist a WHERE a.playlist_id=p.id) AS devices
+            FROM screen_playlist p LEFT JOIN playlist_item i ON i.playlist_id=p.id
+            GROUP BY p.id ORDER BY p.id
+        """).fetchall()
+        current = next((p for p in playlists if p['id'] == selected), playlists[0] if playlists else None)
+        items = conn.execute("""
+            SELECT * FROM playlist_item WHERE playlist_id=? ORDER BY order_id, id
+        """, (current['id'],)).fetchall() if current else []
+        terminals = conn.execute("""
+            SELECT t.id,t.name,p.id AS playlist_id,p.name AS playlist_name
+            FROM terminal t LEFT JOIN terminal_playlist a ON a.terminal_id=t.id
+            LEFT JOIN screen_playlist p ON p.id=a.playlist_id ORDER BY t.name,t.id
+        """).fetchall()
+    return dict(playlists=playlists, current=current, items=[dict(i) for i in items], terminals=terminals)
 
 
-def create_screen_show(terminal_id: int, screen_preset_id: int, is_active: bool, order_id: int, desc: str, value1: str = '', value2: str = '', value3: str = '', value4: str = '') -> db.DBResultDTO:
-    terminal_result = db_terminal.get_terminal_by_id(terminal_id)
-    if not terminal_result.success:
-        return terminal_result
-    screen_preset_result = db_screen_preset.get_screen_preset_by_id(
-        screen_preset_id)
-    if not screen_preset_result.success:
-        return screen_preset_result
-    if is_active not in constants.SCREEN_SHOW_IS_ACTIVE_LIST:
-        return db.DBResultDTO(success=False, message="활성화 상태가 올바르지 않습니다.")
+def active_screens(terminal_id, screen_id=None):
+    query = """
+        SELECT i.*, a.terminal_id FROM terminal_playlist a
+        JOIN playlist_item i ON i.playlist_id=a.playlist_id
+        WHERE a.terminal_id=? AND i.is_active=1
+    """
+    args = [terminal_id]
+    if screen_id is not None:
+        query += " AND i.id=?"
+        args.append(screen_id)
+    with closing(db.get_db_connection()) as conn:
+        return [dict(row, preset_info=preset_info(row['command']))
+                for row in conn.execute(query + " ORDER BY i.order_id, i.id", args)]
 
+
+def create(conn, name):
     try:
-        conn = db.get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute("INSERT INTO terminal_screen_show (terminal_id, screen_preset_id, is_active, order_id, desc, value1, value2, value3, value4) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                       (terminal_id, screen_preset_id, is_active, order_id, desc, value1, value2, value3, value4))
-        conn.commit()
-        db.close_db_connection(conn)
-        return db.DBResultDTO(success=True, message="성공적으로 생성되었습니다.")
-    except Exception as e:
-        return db.DBResultDTO(success=False, message=str(e))
+        return conn.execute("INSERT INTO screen_playlist(name) VALUES (?)", (name,)).lastrowid
+    except sqlite3.IntegrityError:
+        raise ValueError("같은 이름의 프리셋이 있습니다.") from None
 
 
-def get_screen_show_list() -> db.DBResultDTO:
+def duplicate(conn, source):
+    base = source['name'] + ' 복사본'
+    name = base
+    number = 2
+    while conn.execute("SELECT 1 FROM screen_playlist WHERE name=?", (name,)).fetchone():
+        name = f'{base} {number}'
+        number += 1
+    new_id = create(conn, name)
+    conn.execute("""
+        INSERT INTO playlist_item(playlist_id,command,is_active,order_id,desc,value1,value2,value3,value4)
+        SELECT ?,command,is_active,order_id,desc,value1,value2,value3,value4
+        FROM playlist_item WHERE playlist_id=? ORDER BY order_id,id
+    """, (new_id, source['id']))
+    return new_id
+
+
+def assign(conn, playlist_id, terminal_ids):
+    current = {row[0] for row in conn.execute(
+        "SELECT terminal_id FROM terminal_playlist WHERE playlist_id=?", (playlist_id,))}
+    conn.executemany("DELETE FROM terminal_playlist WHERE terminal_id=? AND playlist_id=?",
+                     [(tid, playlist_id) for tid in current - terminal_ids])
     try:
-        conn = db.get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM terminal_screen_show")
-        screen_show_rows = cursor.fetchall()
-        db.close_db_connection(conn)
-
-        screen_show_list = []
-        for row in screen_show_rows:
-            screen_show_dict = _add_preset_info_to_screen_show(row)
-            screen_show_list.append(screen_show_dict)
-
-        return db.DBResultDTO(success=True, message="성공적으로 조회되었습니다.", data=screen_show_list)
-    except Exception as e:
-        return db.DBResultDTO(success=False, message=str(e))
+        conn.executemany("""
+            INSERT INTO terminal_playlist(terminal_id,playlist_id) VALUES (?,?)
+            ON CONFLICT(terminal_id) DO UPDATE SET playlist_id=excluded.playlist_id
+        """, [(tid, playlist_id) for tid in terminal_ids - current])
+    except sqlite3.IntegrityError:
+        raise ValueError("삭제된 단말기가 있습니다. 새로고침 후 다시 시도하세요.") from None
 
 
-def get_screen_show_by_id(screen_show_id: int) -> db.DBResultDTO:
-    try:
-        conn = db.get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT * FROM terminal_screen_show WHERE id = ?", (screen_show_id,))
-        screen_show = cursor.fetchone()
-        db.close_db_connection(conn)
-        if not screen_show:
-            return db.DBResultDTO(success=False, message="올바르지 않은 화면 ID입니다.")
-
-        screen_show_dict = _add_preset_info_to_screen_show(screen_show)
-        return db.DBResultDTO(success=True, message="성공적으로 조회되었습니다.", data=screen_show_dict)
-    except Exception as e:
-        return db.DBResultDTO(success=False, message=str(e))
+def save_item(conn, playlist_id, item_id, values):
+    if item_id is None:
+        conn.execute("""
+            INSERT INTO playlist_item(command,is_active,order_id,desc,value1,value2,value3,value4,playlist_id)
+            VALUES (?,?,?,?,?,?,?,?,?)
+        """, (*values, playlist_id))
+    elif not conn.execute("""
+            UPDATE playlist_item SET command=?,is_active=?,order_id=?,desc=?,value1=?,value2=?,value3=?,value4=?
+            WHERE playlist_id=? AND id=?
+    """, (*values, playlist_id, item_id)).rowcount:
+        raise ValueError("프리셋에 해당 화면이 없습니다.")
 
 
-def get_screen_show_by_terminal_id(terminal_id: int) -> db.DBResultDTO:
-    terminal_result = db_terminal.get_terminal_by_id(terminal_id)
-    if not terminal_result.success:
-        return terminal_result
-
-    try:
-        conn = db.get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT * FROM terminal_screen_show WHERE terminal_id = ? ORDER BY order_id ASC, id ASC", (terminal_id,))
-        screen_show_rows = cursor.fetchall()
-
-        screen_show_list = []
-        for row in screen_show_rows:
-            screen_show_dict = _add_preset_info_to_screen_show(row)
-            screen_show_list.append(screen_show_dict)
-
-        db.close_db_connection(conn)
-        return db.DBResultDTO(success=True, message="성공적으로 조회되었습니다.", data=screen_show_list)
-    except Exception as e:
-        return db.DBResultDTO(success=False, message=str(e))
+def move_item(conn, playlist_id, item_id, direction):
+    ids = [row[0] for row in conn.execute(
+        "SELECT id FROM playlist_item WHERE playlist_id=? ORDER BY order_id,id", (playlist_id,))]
+    if item_id not in ids:
+        raise ValueError("프리셋에 해당 화면이 없습니다.")
+    pos = ids.index(item_id)
+    target = pos + direction
+    if 0 <= target < len(ids):
+        ids[pos], ids[target] = ids[target], ids[pos]
+        conn.executemany("UPDATE playlist_item SET order_id=? WHERE id=?", enumerate(ids, 1))
 
 
-def delete_screen_show(screen_show_id: int) -> db.DBResultDTO:
-    screen_show_result = get_screen_show_by_id(screen_show_id)
-    if not screen_show_result.success:
-        return screen_show_result
-
-    try:
-        conn = db.get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute(
-            "DELETE FROM terminal_screen_show WHERE id = ?", (screen_show_id,))
-        conn.commit()
-        db.close_db_connection(conn)
-        return db.DBResultDTO(success=True, message="성공적으로 삭제되었습니다.")
-    except Exception as e:
-        return db.DBResultDTO(success=False, message=str(e))
-
-
-def update_screen_show(screen_show_id: int, terminal_id: int, screen_preset_id: int, is_active: bool, order_id: int, desc: str, value1: str = '', value2: str = '', value3: str = '', value4: str = '') -> db.DBResultDTO:
-    terminal_result = db_terminal.get_terminal_by_id(terminal_id)
-    if not terminal_result.success:
-        return terminal_result
-    screen_preset_result = db_screen_preset.get_screen_preset_by_id(
-        screen_preset_id)
-    if not screen_preset_result.success:
-        return screen_preset_result
-    if is_active not in constants.SCREEN_SHOW_IS_ACTIVE_LIST:
-        return db.DBResultDTO(success=False, message="활성화 상태가 올바르지 않습니다.")
-
-    try:
-        conn = db.get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute("UPDATE terminal_screen_show SET terminal_id = ?, screen_preset_id = ?, is_active = ?, order_id = ?, desc = ?, value1 = ?, value2 = ?, value3 = ?, value4 = ? WHERE id = ?",
-                       (terminal_id, screen_preset_id, is_active, order_id, desc, value1, value2, value3, value4, screen_show_id))
-        conn.commit()
-        db.close_db_connection(conn)
-        return db.DBResultDTO(success=True, message="성공적으로 수정되었습니다.")
-    except Exception as e:
-        return db.DBResultDTO(success=False, message=str(e))
-
-
-def add_sample(terminal_id):
-    """Insert the four example screens atomically, only on an empty terminal."""
-    from contextlib import closing
-
+def add_sample(conn, playlist_id):
+    if conn.execute("SELECT 1 FROM playlist_item WHERE playlist_id=?", (playlist_id,)).fetchone():
+        raise ValueError("화면이 없는 프리셋에만 샘플을 추가할 수 있습니다.")
     screens = [
-        ("bus_station_arrival", "고진역입구 버스정보", "228000319", "", "3", "5"),
+        ("bus_station_arrival", "고진역입구 버스정보", "228000319", "무수막 방면", "3", "5"),
         ("bus_station_weather", "고진역입구 날씨정보", "228000319", "", "", "7"),
         ("everline", "중앙시장-고진-보평", "Y120", "Y121", "Y122", "10"),
         ("text", "테스트텍스트 출력", r"fm;co;테스트\n테스트", "", "2", "10"),
     ]
-    with closing(db.get_db_connection()) as conn, conn:
-        conn.execute("BEGIN IMMEDIATE")
-        if not conn.execute("SELECT 1 FROM terminal WHERE id=?", (terminal_id,)).fetchone():
-            raise ValueError("단말기를 확인하세요.")
-        if conn.execute("SELECT 1 FROM terminal_screen_show WHERE terminal_id=?", (terminal_id,)).fetchone():
-            raise ValueError("화면이 없는 단말기에만 샘플을 추가할 수 있습니다.")
-        for order, (command, desc, *values) in enumerate(screens, 1):
-            result = conn.execute("""
-                INSERT INTO terminal_screen_show
-                (terminal_id, screen_preset_id, order_id, desc, value1, value2, value3, value4)
-                SELECT ?, id, ?, ?, ?, ?, ?, ? FROM terminal_screen_preset WHERE command=?
-            """, (terminal_id, order, desc, *values, command))
-            if result.rowcount != 1:
-                raise ValueError(f"프리셋이 없습니다. {command}")
+    for order, (command, *params) in enumerate(screens, 1):
+        save_item(conn, playlist_id, None, (command, True, order, *params))

@@ -14,7 +14,7 @@ os.environ["BITMS_DB"] = str(Path(_temp.name) / "test.db")
 
 from app import app
 import db
-from db.domain import account
+from db.domain import account, screen_show, terminal
 from modules import providers, BusAPI, weather, speech
 
 
@@ -45,9 +45,11 @@ class BitmsTests(unittest.TestCase):
         second = app.test_client()
         self.assertEqual(self.submit('/client/login', dict(username='second', password='wrong'), second).status_code, 401)
         self.assertEqual(self.submit('/client/login', dict(username='second', password='Test-Only!2026'), second).status_code, 302)
-        for path in ['accounts', 'session', 'terminal', 'screen_preset', 'terminal_showmanage', 'weather',
+        for path in ['accounts', 'session', 'terminal', 'terminal_showmanage', 'weather',
                      'everline', 'station', 'audio', 'terminal_livescreen', 'terminal_status', 'password']:
             self.assertEqual(second.get('/client/manage/' + path).status_code, 200, path)
+        self.assertEqual(second.get('/client/manage/screen_preset').status_code, 404)
+        self.assertEqual(second.get('/client/manage/screen_preset/list').status_code, 404)
         self.register('third', '/client/manage/accounts', second)
         self.assertEqual(len(account.list_accounts()), 3)
         self.submit('/client/manage/password', dict(current_password='Test-Only!2026', new_password='Updated-2026!',
@@ -76,21 +78,64 @@ class BitmsTests(unittest.TestCase):
         self.register()
         path = '/client/manage/terminal'
         self.assertEqual(self.submit(path, {'name': 'BIT'}, json=True).status_code, 201)
-        terminal = self.client.get(path + '/list').json['data'][0]
-        headers = {'Authorization': 'Bearer ' + terminal['auth_token']}
+        one = self.client.get(path + '/list').json['data'][0]
+        terminal.create_terminal('BIT2', 'second')
         api = '/api/terminal/screen_preset'
         self.assertEqual(self.client.get(api).status_code, 401)
-        self.assertEqual(self.client.get(api, headers=headers).json['data'], [])
+        def screens(token=one['auth_token']):
+            return self.client.get(api, headers={'Authorization': 'Bearer ' + token}).json['data']
+
+        self.assertEqual(screens(), [])
         path += '_showmanage'
-        for order, active in [(4, True), (2, False), (2, 'false'), (1, True), (1, True)]:
-            row = dict(terminal_id=terminal['id'], screen_preset_id=4, is_active=active,
-                       order_id=order, desc='msg', value1='안내', value3=2, value4=5)
-            self.assertEqual(self.submit(path, row, json=True).status_code, 201)
-        result = self.client.get(api, headers=headers).json['data']
-        self.assertEqual([r['id'] for r in result], [4, 5, 1])
-        self.assertEqual(result[0]['preset_info']['command'], 'text')
-        db.init_db()
-        self.assertEqual(len(self.client.get('/client/manage/screen_preset/list').json['data']), 4)
+        self.assertEqual(self.client.post(path, data={'action': 'create'}).status_code, 400)
+        page = self.client.get(path).text
+        csrf = re.search(r'name="csrf-token" content="([^"]+)"', page)[1]
+        def change(action, pid=1, valid=True, **kwargs):
+            resp = self.client.post(path, data=dict(action=action, playlist_id=pid, **kwargs),
+                                    headers={'X-CSRFToken':csrf, 'X-Requested-With':'XMLHttpRequest'})
+            self.assertEqual(resp.status_code, 200 if valid else 400, resp.text)
+            return resp.json
+
+        self.assertIn('preset=1', change('create', name='공용')['location'])
+        change('create', name='공용', valid=False)
+        row = dict(command='text', desc='메시지', value1='안내', value3=2, value4=5, order_id=4, is_active=1)
+        change('save', **dict(row, command='custom'), valid=False)
+        change('save', **dict(row, command='everline'), valid=False)
+        change('save', **row)
+        change('save', **dict(row, order_id=1, is_active=0))
+        change('save', **dict(row, order_id=1))
+        change('sample', valid=False)
+        change('assign', terminal_id=[1,2])
+        change('delete', valid=False)
+        change('assign', terminal_id=[99], valid=False)
+        self.assertEqual([r['id'] for r in screens()], [3,1])
+        self.assertEqual(screens()[0]['preset_info']['command'], 'text')
+        self.assertEqual([r['id'] for r in screens('second')], [3,1])
+        self.assertIn('공용', self.client.get('/client/manage/terminal').text)
+        change('up', item_id=1)
+        change('save', item_id=1, **dict(row, order_id=2, value1='공유'))
+        for token in [one['auth_token'], 'second']:
+            self.assertEqual([r['value1'] for r in screens(token)], ['공유', '안내'])
+        self.assertIn('preset=2', change('copy')['location'])
+        clone = screen_show.management_view(2)
+        self.assertEqual(clone['current']['devices'], 0)
+        self.assertEqual(len(clone['items']), 3)
+        self.assertEqual([i['is_active'] for i in clone['items']], [0,1,1])
+        change('rename', 2, name='독립')
+        change('remove', 2, item_id=1, valid=False)
+        change('save', 2, item_id=1, valid=False, **row)
+        change('assign', 2, terminal_id=2)
+        second_id = screens('second')[0]['id']
+        change('save', 2, item_id=second_id, **dict(row, order_id=2, value1='복사본'))
+        self.assertEqual(screens('second')[0]['value1'], '복사본')
+        self.assertEqual(screens()[0]['value1'], '공유')
+        change('remove', 2, item_id=second_id)
+        self.assertEqual(len(screens('second')), 1)
+        change('assign', 2)
+        self.assertEqual(screens('second'), [])
+        change('delete', 2)
+        self.assertEqual(len(screen_show.management_view(1)['playlists']), 1)
+        self.assertEqual(len(screens()), 2)
 
     @patch.dict(os.environ, DATA_GO_KR_SERVICEKEY='test%2Bkey')
     @patch('modules.providers.fetch')
@@ -116,30 +161,46 @@ class BitmsTests(unittest.TestCase):
                 speech.announcement(data)
             self.assertEqual(raised.exception.status, 400)
 
-    def test_bus_label_upgrade(self):
-        with db.get_db_connection() as conn:
-            conn.execute("DELETE FROM system_config WHERE config_key='bus_value2_v1'")
-            conn.execute("UPDATE terminal_screen_preset SET value2_desc='미사용' WHERE command='bus_station_arrival'")
-        conn.close()
-        db.init_db()
+    def test_legacy_terminal_screens(self):
+        terminal.create_terminal('A','a')
+        terminal.create_terminal('B','b')
         conn = db.get_db_connection()
         self.addCleanup(conn.close)
-        labels = dict(conn.execute("SELECT command,value2_desc FROM terminal_screen_preset"))
-        self.assertEqual(labels['bus_station_arrival'], db.BUS_LABEL)
-        self.assertEqual(labels['bus_station_weather'], '미사용')
         with conn:
-            conn.execute("UPDATE terminal_screen_preset SET value2_desc='방향' WHERE command='bus_station_arrival'")
+            conn.executescript("""
+                DELETE FROM system_config WHERE config_key='shared_playlists_v1';
+                CREATE TABLE terminal_screen_preset(id INTEGER PRIMARY KEY, command TEXT);
+                CREATE TABLE terminal_screen_show(id INTEGER PRIMARY KEY, terminal_id, screen_preset_id,
+                    is_active, order_id, desc, value1, value2, value3, value4);
+                INSERT INTO terminal_screen_preset VALUES (8,'bus_station_arrival'), (4,'text');
+                INSERT INTO terminal_screen_show VALUES
+                    (17,1,8,1,3,'버스','228000319','무수막 방면','3','5'),
+                    (18,1,4,0,1,'문구','정지',NULL,'2','7'),
+                    (24,2,4,1,1,'문구','다른 단말기','','2','7');
+            """)
         db.init_db()
-        self.assertEqual(conn.execute("SELECT value2_desc FROM terminal_screen_preset WHERE command='bus_station_arrival'").fetchone()[0], '방향')
+        db.init_db()
+        state = screen_show.management_view(1)
+        self.assertEqual(len(state['playlists']), 2)
+        self.assertEqual([r['id'] for r in state['items']], [18,17])
+        row, = screen_show.active_screens(1)
+        self.assertEqual((row['id'], row['order_id'], row['value2']), (17,3,'무수막 방면'))
+        self.assertEqual(row['preset_info']['value2_desc'], '정류소 부가설명')
+        self.assertEqual([r['id'] for r in screen_show.active_screens(2)], [24])
+        self.assertEqual(conn.execute('PRAGMA foreign_key_check').fetchall(), [])
 
     @patch.dict(os.environ, GOOGLE_TTS_API_KEY='dummy', GOOGLE_TTS_DAILY_CHARS='25000')
     @patch('modules.BusAPI.station_info', return_value={'stationName': '고진역입구'})
     @patch('modules.speech._synthesize', return_value=b'audio')
     def test_arrival_preset_speech(self, synthesize, station_info):
-        from db.domain import terminal, screen_show
         terminal.create_terminal('local', 'auth')
         terminal.create_terminal('other', 'other')
-        screen_show.add_sample(1)
+        conn = db.get_db_connection()
+        self.addCleanup(conn.close)
+        with conn:
+            pid = screen_show.create(conn, '도착 안내')
+            screen_show.add_sample(conn, pid)
+            screen_show.assign(conn, pid, {1})
         headers = {'Authorization': 'Bearer auth'}
         url = '/api/tts/arrival'
         data = {'routes': ['66', '66-4'], 'screenId': 1}
@@ -148,10 +209,8 @@ class BitmsTests(unittest.TestCase):
         other = {'Authorization': 'Bearer other'}
         self.assertEqual(self.client.post(url, json=data, headers=other).status_code, 404)
         station_info.assert_not_called()
-        conn = db.get_db_connection()
-        self.addCleanup(conn.close)
         with conn:
-            conn.execute("UPDATE terminal_screen_show SET value2='무수막 방면' WHERE id=1")
+            screen_show.assign(conn, pid, {1, 2})
         result = self.client.post(url, json=data, headers=headers)
         self.assertEqual(result.status_code, 200)
         station_info.assert_called_once_with('228000319')
@@ -159,23 +218,26 @@ class BitmsTests(unittest.TestCase):
         self.assertEqual(re.sub('<[^>]+>', '', ssml),
                          '육십육번육십육 다시 사번버스가 잠시 후 고진역입구무수막 방면역에 도착합니다.')
         self.assertEqual(ssml.count('<break '), 4)
+        self.assertEqual(self.client.post(url, json=data, headers=other).status_code, 200)
         with conn:
-            conn.execute("UPDATE terminal_screen_show SET value2=' A&B <역> ' WHERE id=1")
+            screen_show.assign(conn, pid, {1})
+        self.assertEqual(self.client.post(url, json=data, headers=other).status_code, 404)
+        with conn:
+            conn.execute("UPDATE playlist_item SET value2=' A&B <역> ' WHERE id=1")
         self.assertEqual(self.client.post(url, json=data, headers=headers).status_code, 200)
         self.assertIn('A&amp;B &lt;역&gt;', synthesize.call_args.args[0]['input']['ssml'])
         with conn:
-            conn.execute("UPDATE terminal_screen_show SET value2='' WHERE id=1")
+            conn.execute("UPDATE playlist_item SET value2='' WHERE id=1")
         self.assertEqual(self.client.post(url, json=data, headers=headers).status_code, 200)
         self.assertIn('고진역입구역에 도착합니다.', synthesize.call_args.args[0]['input']['ssml'])
         with conn:
-            conn.execute("UPDATE terminal_screen_show SET is_active=0 WHERE id=1")
+            conn.execute("UPDATE playlist_item SET is_active=0 WHERE id=1")
         self.assertEqual(self.client.post(url, json=data, headers=headers).status_code, 404)
 
     @patch.dict(os.environ, GOOGLE_TTS_API_KEY='dummy', GOOGLE_TTS_DAILY_CHARS='25000',
                 GOOGLE_TTS_VOICE='ko-KR-Neural2-A')
     @patch('modules.speech.requests.post')
     def test_speech_api(self, post):
-        from db.domain import terminal
         terminal.create_terminal('local', 'auth')
         headers = {'Authorization': 'Bearer auth'}
         url = '/api/tts/arrival'

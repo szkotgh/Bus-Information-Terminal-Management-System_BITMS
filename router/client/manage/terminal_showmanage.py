@@ -1,170 +1,113 @@
-from flask import Blueprint, render_template, request
-from middleware.auth import login_required
-import db.domain.screen_show as db_screen_show
-import db.domain.terminal as db_terminal
-import db.domain.screen_preset as db_screen_preset
-import modules.utils as utils
+from contextlib import closing
 import re
+import sqlite3
+
+from flask import Blueprint, flash, redirect, render_template, request, url_for
+
+import db
+from db.domain import screen_show
+from middleware.auth import login_required
+from modules.screen_types import TYPES
+
+bp = Blueprint('terminal_showmanage', __name__, url_prefix='/terminal_showmanage')
 
 
-def parse_active(value):
-    if value in (True, "true", "1"):
-        return True
-    if value in (False, "false", "0"):
-        return False
-    raise ValueError
+def positive(value):
+    if not value or not re.fullmatch(r'[1-9][0-9]{0,17}', value):
+        raise ValueError("번호, 순서, 시간은 양의 정수로 입력하세요.")
+    return int(value)
 
 
-def validate_screen(preset_id, order, first, second, third, duration):
-    info = db_screen_preset.get_screen_preset_by_id(preset_id)
-    if not info.success:
-        return "프리셋을 확인하세요."
-    command = info.data["command"]
-    if order < 1:
-        return "정렬 순서는 1 이상이어야 합니다."
-    if command in ("bus_station_arrival", "bus_station_weather") and not re.fullmatch(r"[0-9]+", first.strip()):
-        return "값1에 버스 정류소 ID를 입력하세요."
-    if command == "text" and not first.strip():
-        return "값1에 표시할 텍스트를 입력하세요."
-    if command == "everline" and not all(re.fullmatch(r"Y1(?:1[0-9]|2[0-4])", v.strip().upper())
-                                          for v in (first, second, third)):
-        return "값1~3에 역 코드(Y110~Y124)를 입력하세요."
-    if command in ("bus_station_arrival", "text") and third and not re.fullmatch(r"[1-9][0-9]{0,4}", third):
-        return "반복 횟수는 양의 정수여야 합니다."
-    if duration and not re.fullmatch(r"[1-9][0-9]{0,4}", duration):
-        return "표시 시간은 초 단위 양의 정수여야 합니다."
-    return None
+def item_values(form):
+    command = form.get('command')
+    if command not in TYPES:
+        raise ValueError("화면 종류를 선택하세요.")
+    first, second, third, duration = (form.get(f'value{n}', '').strip() for n in range(1, 5))
+    if command in ('bus_station_arrival', 'bus_station_weather') and not re.fullmatch(r'[0-9]+', first):
+        raise ValueError("버스 정류소 ID를 입력하세요.")
+    if command == 'text' and not first:
+        raise ValueError("표시할 문구를 입력하세요.")
+    if command == 'everline':
+        first, second, third = first.upper(), second.upper(), third.upper()
+        if not all(re.fullmatch(r'Y1(?:1[0-9]|2[0-4])', v) for v in (first, second, third)):
+            raise ValueError("역 코드 3개를 Y110~Y124 범위로 입력하세요.")
+    if command in ('bus_station_arrival', 'text'):
+        third = str(positive(third or '1'))
+    if not TYPES[command][2]:
+        second = ''
+    if not TYPES[command][3]:
+        third = ''
+    desc = form.get('desc', '').strip() or TYPES[command][0]
+    return (command, form.get('is_active') == '1', positive(form.get('order_id')), desc,
+            first, second, third, str(positive(duration or '5')))
 
-bp = Blueprint('terminal_showmanage', __name__,
-               url_prefix='/terminal_showmanage')
+
+def change(conn, form):
+    action = form.get('action')
+    if action in ('create', 'rename'):
+        name = form.get('name', '').strip()
+        if not name:
+            raise ValueError("프리셋 이름을 입력하세요.")
+        if action == 'create':
+            return screen_show.create(conn, name), "화면 프리셋을 만들었습니다."
+    pid = positive(form.get('playlist_id'))
+    preset = conn.execute("SELECT * FROM screen_playlist WHERE id=?", (pid,)).fetchone()
+    if not preset:
+        raise ValueError("프리셋을 다시 선택하세요.")
+    if action == 'copy':
+        return screen_show.duplicate(conn, preset), "프리셋을 복사했습니다. 사용할 단말기를 지정하세요."
+    if action == 'rename':
+        conn.execute("UPDATE screen_playlist SET name=? WHERE id=?", (name, pid))
+        return pid, "프리셋 이름을 변경했습니다."
+    if action == 'delete':
+        if conn.execute("SELECT 1 FROM terminal_playlist WHERE playlist_id=?", (pid,)).fetchone():
+            raise ValueError("사용 중인 프리셋입니다. 단말기 지정을 먼저 해제하세요.")
+        conn.execute("DELETE FROM screen_playlist WHERE id=?", (pid,))
+        return None, "프리셋을 삭제했습니다."
+    if action == 'assign':
+        ids = {positive(tid) for tid in form.getlist('terminal_id')}
+        screen_show.assign(conn, pid, ids)
+        return pid, f"단말기 {len(ids)}대에 지정했습니다." if ids else "단말기 지정을 해제했습니다."
+    if action == 'sample':
+        screen_show.add_sample(conn, pid)
+        return pid, "고진역입구 샘플 화면 4개를 추가했습니다."
+    if action == 'save':
+        item_id = positive(form['item_id']) if form.get('item_id') else None
+        screen_show.save_item(conn, pid, item_id, item_values(form))
+        return pid, "화면을 저장했습니다."
+    if action == 'remove':
+        if not conn.execute("DELETE FROM playlist_item WHERE id=? AND playlist_id=?",
+                            (positive(form.get('item_id')), pid)).rowcount:
+            raise ValueError("프리셋에 해당 화면이 없습니다.")
+        return pid, "화면을 삭제했습니다."
+    if action in ('up', 'down'):
+        screen_show.move_item(conn, pid, positive(form.get('item_id')), -1 if action == 'up' else 1)
+        return pid, "재생 순서를 변경했습니다."
+    raise ValueError("작업을 확인하세요.")
 
 
-@bp.route('', methods=['GET'])
+@bp.get('')
 @login_required
 def index():
-    terminal_list_result = db_terminal.get_terminal_list()
-    screen_preset_list_result = db_screen_preset.get_screen_preset_list()
-    screen_show_list_result = db_screen_show.get_screen_show_list()
-    return render_template('manage/terminal/manage_screen_show.html', terminal_list=terminal_list_result.data, screen_preset_list=screen_preset_list_result.data, screen_show_list=screen_show_list_result.data)
+    return render_template('manage/terminal/manage_screen_show.html', title='화면 관리 · BITMS', types=TYPES,
+                           **screen_show.management_view(request.args.get('preset', type=int)))
 
 
-@bp.route('/list', methods=['GET'])
-@login_required
-def get_list_by_terminal_id():
-    terminal_id = request.args.get('terminal_id')
-    if not terminal_id:
-        return utils.ResultDTO(code=400, message='누락된 값을 확인하십시오.').to_response()
-
-    screen_show_list_result = db_screen_show.get_screen_show_by_terminal_id(
-        terminal_id)
-    if not screen_show_list_result.success:
-        return utils.ResultDTO(code=400, message=f"조회에 실패했습니다: {screen_show_list_result.message}").to_response()
-
-    return utils.ResultDTO(code=200, message=screen_show_list_result.message, data=screen_show_list_result.data).to_response()
-
-
-@bp.route('', methods=['POST'])
-@login_required
-def create():
-    terminal_id = request.json.get('terminal_id')
-    screen_preset_id = request.json.get('screen_preset_id')
-    is_active = request.json.get('is_active')
-    order_id = request.json.get('order_id')
-    desc = request.json.get('desc')
-    value1 = request.json.get('value1', '')
-    value2 = request.json.get('value2', '')
-    value3 = request.json.get('value3', '')
-    value4 = request.json.get('value4', '')
-
-    try:
-        terminal_id = int(terminal_id) if terminal_id is not None else None
-        screen_preset_id = int(
-            screen_preset_id) if screen_preset_id is not None else None
-        is_active = parse_active(is_active)
-        order_id = int(order_id) if order_id is not None else None
-        desc = str(desc) if desc is not None else None
-        value1 = str(value1) if value1 is not None else ''
-        value2 = str(value2) if value2 is not None else ''
-        value3 = str(value3) if value3 is not None else ''
-        value4 = str(value4) if value4 is not None else ''
-    except (ValueError, TypeError):
-        return utils.ResultDTO(code=400, message='잘못된 데이터 타입입니다.').to_response()
-    if not terminal_id or not screen_preset_id or is_active is None or not order_id or not desc:
-        return utils.ResultDTO(code=400, message='누락된 값을 확인하십시오.').to_response()
-
-    error = validate_screen(screen_preset_id, order_id, value1, value2, value3, value4)
-    if error:
-        return utils.ResultDTO(400, error).to_response()
-
-    create_result = db_screen_show.create_screen_show(
-        terminal_id, screen_preset_id, is_active, order_id, desc, value1, value2, value3, value4)
-    if not create_result.success:
-        return utils.ResultDTO(code=400, message=f"생성에 실패했습니다: {create_result.message}").to_response()
-    return utils.ResultDTO(code=201, message=create_result.message).to_response()
-
-
-@bp.route('', methods=['DELETE'])
-@login_required
-def delete():
-    screen_show_id = request.json.get('id')
-    if not screen_show_id:
-        return utils.ResultDTO(code=400, message='누락된 값을 확인하십시오.').to_response()
-
-    delete_result = db_screen_show.delete_screen_show(screen_show_id)
-    if not delete_result.success:
-        return utils.ResultDTO(code=400, message=f"삭제에 실패했습니다: {delete_result.message}").to_response()
-    return utils.ResultDTO(code=200, message=delete_result.message).to_response()
-
-
-@bp.route('', methods=['PUT'])
+@bp.post('')
 @login_required
 def update():
-    screen_show_id = request.json.get('id')
-    if not screen_show_id:
-        return utils.ResultDTO(code=400, message='누락된 값을 확인하십시오.').to_response()
-
-    terminal_id = request.json.get('terminal_id')
-    screen_preset_id = request.json.get('screen_preset_id')
-    is_active = request.json.get('is_active')
-    order_id = request.json.get('order_id')
-    desc = request.json.get('desc')
-    value1 = request.json.get('value1', '')
-    value2 = request.json.get('value2', '')
-    value3 = request.json.get('value3', '')
-    value4 = request.json.get('value4', '')
-
     try:
-        terminal_id = int(terminal_id) if terminal_id is not None else None
-        screen_preset_id = int(
-            screen_preset_id) if screen_preset_id is not None else None
-        is_active = parse_active(is_active)
-        order_id = int(order_id) if order_id is not None else None
-        desc = str(desc) if desc is not None else None
-        value1 = str(value1) if value1 is not None else ''
-        value2 = str(value2) if value2 is not None else ''
-        value3 = str(value3) if value3 is not None else ''
-        value4 = str(value4) if value4 is not None else ''
-    except (ValueError, TypeError):
-        return utils.ResultDTO(code=400, message='잘못된 데이터 타입입니다.').to_response()
-    if not terminal_id or not screen_preset_id or is_active is None or not order_id or not desc:
-        return utils.ResultDTO(code=400, message='누락된 값을 확인하십시오.').to_response()
-
-    error = validate_screen(screen_preset_id, order_id, value1, value2, value3, value4)
-    if error:
-        return utils.ResultDTO(400, error).to_response()
-
-    update_result = db_screen_show.update_screen_show(
-        screen_show_id, terminal_id, screen_preset_id, is_active, order_id, desc, value1, value2, value3, value4)
-    if not update_result.success:
-        return utils.ResultDTO(code=400, message=f"수정에 실패했습니다: {update_result.message}").to_response()
-    return utils.ResultDTO(code=200, message=update_result.message).to_response()
-
-
-@bp.post('/sample')
-@login_required
-def add_sample():
-    try:
-        db_screen_show.add_sample(request.json.get('terminal_id'))
-    except ValueError as error:
-        return utils.ResultDTO(400, str(error)).to_response()
-    return utils.ResultDTO(201, "샘플 화면 4개를 등록했습니다.").to_response()
+        with closing(db.get_db_connection()) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            pid, message = change(conn, request.form)
+    except (ValueError, sqlite3.IntegrityError) as error:
+        message = str(error) if isinstance(error, ValueError) else "같은 이름의 프리셋이 있습니다."
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return {'message': message}, 400
+        flash(message, 'error')
+        return redirect(url_for('.index', preset=request.form.get('playlist_id', type=int)), 303)
+    flash(message, 'success')
+    destination = url_for('.index', preset=pid)
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return {'location': destination}
+    return redirect(destination, 303)

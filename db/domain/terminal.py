@@ -52,7 +52,11 @@ def get_terminal_list() -> db.DBResultDTO:
     try:
         conn = db.get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM terminal")
+        cursor.execute("""
+            SELECT t.*, p.id AS playlist_id, p.name AS playlist_name
+            FROM terminal t LEFT JOIN terminal_playlist a ON a.terminal_id=t.id
+            LEFT JOIN screen_playlist p ON p.id=a.playlist_id ORDER BY t.id
+        """)
         terminals = cursor.fetchall()
         db.close_db_connection(conn)
         

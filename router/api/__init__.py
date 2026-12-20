@@ -24,11 +24,10 @@ def arrival_speech():
         screen_id = data.pop('screenId')
         if type(screen_id) is not int or not 0 < screen_id < 2**63:
             raise ProviderError('안내 화면 ID를 확인하세요.', 400)
-        result = screen_show.get_screen_show_by_id(screen_id)
-        screen = result.data if result.success else None
-        if (not screen or screen['terminal_id'] != g.terminal.data['id'] or not screen['is_active']
-                or screen.get('preset_info', {}).get('command') != 'bus_station_arrival'):
+        screens = screen_show.active_screens(g.terminal.data['id'], screen_id)
+        if not screens or screens[0]['command'] != 'bus_station_arrival':
             raise ProviderError('단말기의 활성 버스 화면을 확인하세요.', 404)
+        screen = screens[0]
         station = BusAPI.station_info(screen['value1'].strip())
         station_name = (station.get('stationName') or '').strip()
         if not station_name:

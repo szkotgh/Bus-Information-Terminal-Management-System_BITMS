@@ -27,33 +27,29 @@ CREATE TABLE IF NOT EXISTS terminal (
     created_at TIMESTAMP DEFAULT (datetime('now', '+9 hours'))
 );
 
-CREATE TABLE IF NOT EXISTS terminal_screen_preset (
+CREATE TABLE IF NOT EXISTS screen_playlist (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    command TEXT NOT NULL UNIQUE,
-    desc TEXT DEFAULT '',
-    value1_desc TEXT DEFAULT '미사용',
-    value2_desc TEXT DEFAULT '미사용',
-    value3_desc TEXT DEFAULT '미사용',
-    value4_desc TEXT DEFAULT '미사용',
-    created_at TIMESTAMP DEFAULT (datetime('now', '+9 hours'))
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE
 );
 
-CREATE TABLE IF NOT EXISTS terminal_screen_show (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    terminal_id INTEGER NOT NULL,
-    screen_preset_id INTEGER NOT NULL,
-    is_active BOOLEAN DEFAULT TRUE,
-    order_id INTEGER NOT NULL,
-    desc TEXT DEFAULT '',
-    value1 TEXT DEFAULT NULL,
-    value2 TEXT DEFAULT NULL,
-    value3 TEXT DEFAULT NULL,
-    value4 TEXT DEFAULT NULL,
-    created_at TIMESTAMP DEFAULT (datetime('now', '+9 hours')),
-    FOREIGN KEY (terminal_id) REFERENCES terminal(id) ON DELETE CASCADE,
-    FOREIGN KEY (screen_preset_id) REFERENCES terminal_screen_preset(id) ON DELETE CASCADE
+CREATE TABLE IF NOT EXISTS terminal_playlist (
+    terminal_id INTEGER PRIMARY KEY REFERENCES terminal(id) ON DELETE CASCADE,
+    playlist_id INTEGER NOT NULL REFERENCES screen_playlist(id) ON DELETE RESTRICT
 );
+
+CREATE TABLE IF NOT EXISTS playlist_item (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    playlist_id INTEGER NOT NULL REFERENCES screen_playlist(id) ON DELETE CASCADE,
+    command TEXT NOT NULL CHECK(command IN ('bus_station_arrival','bus_station_weather','everline','text')),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0,1)),
+    order_id INTEGER NOT NULL,
+    desc TEXT NOT NULL DEFAULT '',
+    value1 TEXT NOT NULL DEFAULT '',
+    value2 TEXT NOT NULL DEFAULT '',
+    value3 TEXT NOT NULL DEFAULT '',
+    value4 TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS playlist_order ON playlist_item(playlist_id, order_id, id);
 
 -- CREATE TABLE IF NOT EXISTS terminal_status (
 --     terminal_id INTEGER NOT NULL,

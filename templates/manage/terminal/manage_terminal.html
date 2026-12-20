@@ -16,6 +16,7 @@
             <tr>
                 <th scope="col">ID</th>
                 <th scope="col">Name</th>
+                <th scope="col">화면 프리셋</th>
                 <th scope="col">Auth Token</th>
                 <th scope="col">Status</th>
                 <th scope="col">Manager</th>
@@ -25,13 +26,16 @@
         <tbody>
             {% if not terminal_list %}
                 <tr>
-                    <td colspan="5" class="text-center">생성된 터미널이 없습니다.</td>
+                    <td colspan="7" class="text-center">생성된 터미널이 없습니다.</td>
                 </tr>
             {% else %}
                 {% for terminal in terminal_list %}
                 <tr onclick="terminalConfigFormShow('{{terminal.id}}')" style="cursor: pointer;">
                     <th scope="row">{{ terminal.id }}</th>
                     <td>{{ terminal.name }}</td>
+                    <td onclick="event.stopPropagation()">
+                        <a href="{{ url_for('router.client.manage.terminal_showmanage.index', preset=terminal.playlist_id) }}">{{ terminal.playlist_name or '미지정' }}</a>
+                    </td>
                     <td>{{ terminal.auth_token }}</td>
                     <td>{% if terminal.status == 'active' %}활성화{% else %}비활성화{% endif %}</td>
                     <td>{{ terminal.manager }}</td>

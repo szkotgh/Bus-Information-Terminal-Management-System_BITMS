@@ -15,11 +15,8 @@ def index():
 @bp.route('/screen_preset', methods=['GET'])
 @terminal_auth_token_required
 def get_screen_preset():
-    screen_preset_list_result = db_screen_show.get_screen_show_by_terminal_id(g.terminal.data['id'])
-    if not screen_preset_list_result.success:
-        return utils.ResultDTO(400, f"조회에 실패했습니다: {screen_preset_list_result.message}").to_response()
-    active = [row for row in screen_preset_list_result.data if row['is_active']]
-    response = make_response(utils.ResultDTO(200, screen_preset_list_result.message, data=active).to_response())
+    active = db_screen_show.active_screens(g.terminal.data['id'])
+    response = make_response(utils.ResultDTO(200, "화면 목록을 조회했습니다.", data=active).to_response())
     response.headers['X-BITMS-Client-IP'] = utils.get_client_ip()
     response.headers['Cache-Control'] = 'no-store'
     return response

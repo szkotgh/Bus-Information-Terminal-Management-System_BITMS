@@ -1,347 +1,176 @@
-{% extends "base.html" %}
-
+{% extends 'base.html' %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='screens.css') }}">
+{% endblock %}
+{% macro fields(action, item_id=None) %}
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="action" value="{{ action }}">
+{% if current %}<input type="hidden" name="playlist_id" value="{{ current.id }}">{% endif %}
+{% if item_id %}<input type="hidden" name="item_id" value="{{ item_id }}">{% endif %}
+{% endmacro %}
+{% macro dialog(id, heading, action, submit, danger=false) %}
+<dialog id="{{ id }}" aria-labelledby="{{ id }}-title">
+    <form method="post" action="{{ url_for('.index') }}">
+        {{ fields(action) }}
+        <div class="d-flex align-items-center justify-content-between mb-3">
+            <h3 id="{{ id }}-title">{{ heading }}</h3>
+            <button type="button" class="btn-close" data-close aria-label="닫기"></button>
+        </div>
+        {{ caller() }}
+        <div class="form-error text-danger mt-2" role="alert"></div>
+        <div class="d-flex gap-2 justify-content-end mt-4">
+            <button type="button" class="btn btn-light" data-close>취소</button>
+            <button class="btn btn-{{ 'danger' if danger else 'primary' }}" {% if action == 'delete' and current.devices or action == 'assign' and not terminals %}disabled{% endif %}>{{ submit }}</button>
+        </div>
+    </form>
+</dialog>
+{% endmacro %}
 {% block body %}
-<div class="container">
-    <div class="d-flex justify-content-between">
-        <div>
-            <h3>단말기 화면 관리</h3>
-        </div>
-        <button class="btn btn-primary" onclick="createScreenPresetModalShow()">화면 추가</button>
+<main class="container screens">
+    <div class="bar mb-4">
+        <h2>화면 관리</h2>
+        <button class="btn btn-primary" data-open="create"><i class="bi bi-plus-lg"></i> 새 프리셋</button>
+    </div>
+    <div class="workspace">
+        <aside>
+            <h3>화면 프리셋 <span class="text-secondary">{{ playlists|length }}</span></h3>
+            <nav aria-label="화면 프리셋">
+                {% for p in playlists %}
+                <a href="{{ url_for('.index', preset=p.id) }}" {% if current.id == p.id %}aria-current="page"{% endif %}>
+                    <b>{{ p.name }}</b><small>화면 {{ p.total }}개 · 단말기 {{ p.devices }}대</small>
+                </a>
+                {% else %}
+                <p class="text-secondary">등록된 프리셋이 없습니다.</p>
+                {% endfor %}
+            </nav>
+        </aside>
+        <section>
+            {% if not current %}
+            <div class="empty">
+                <i class="bi bi-collection-play fs-2"></i>
+                <h3>첫 화면 프리셋을 만들어 보세요.</h3>
+                <p>한 번 구성한 재생 목록을 여러 단말기에 지정할 수 있습니다.</p>
+                <button class="btn btn-primary" data-open="create">프리셋 만들기</button>
+            </div>
+            {% else %}
+            {% set assigned = terminals | selectattr('playlist_id', 'equalto', current.id) | list %}
+            <div class="bar">
+                <h3 class="name">{{ current.name }}</h3>
+                <div class="actions">
+                    <button class="btn btn-light btn-sm" data-open="rename">이름 변경</button>
+                    <form method="post">{{ fields('copy') }}
+                        <button class="btn btn-outline-primary btn-sm"><i class="bi bi-copy"></i> 프리셋 복사</button>
+                    </form>
+                    <button class="btn btn-light btn-sm text-danger" data-open="delete">삭제</button>
+                </div>
+            </div>
+            <div class="bar devices">
+                <div>
+                    <b><i class="bi bi-display"></i> 지정 단말기 {{ assigned|length }}대</b>
+                    <div class="muted">{{ assigned|map(attribute='name')|join(', ') or '이 프리셋을 사용할 단말기를 지정하세요.' }}</div>
+                </div>
+                <button class="btn btn-outline-primary btn-sm" data-open="assign">단말기 지정</button>
+            </div>
+            <div class="bar">
+                <h3>재생 순서 <span class="muted">{{ items|selectattr('is_active')|list|length }}개 활성</span></h3>
+                <button class="btn btn-primary btn-sm" data-item="new"><i class="bi bi-plus-lg"></i> 화면 추가</button>
+            </div>
+            {% if assigned %}
+            <p class="muted mt-2 mb-0">저장하면 이 프리셋을 쓰는 모든 단말기에 반영됩니다.</p>
+            {% endif %}
+            <ol class="sequence">
+            {% for item in items %}
+                <li class="{{ item.command }} {{ 'off' if not item.is_active }}">
+                    <div class="number">{{ item.order_id }}</div>
+                    <div class="details">
+                        <div><strong>{{ item.desc }}</strong> {% if not item.is_active %}<span class="off-label">비활성</span>{% endif %}</div>
+                        <div class="muted">
+                            <span class="kind">{{ types[item.command][0] }}</span>
+                            {% if item.command == 'everline' %}
+                                {{ item.value1 }} → {{ item.value2 }} → {{ item.value3 }}
+                            {% elif item.command == 'text' %}
+                                {{ item.value1|truncate(64, true) }}
+                            {% else %}
+                                {{ item.value1 }}{% if item.command == 'bus_station_arrival' and item.value2 %} ({{ item.value2 }}){% endif %}
+                            {% endif %}
+                        </div>
+                    </div>
+                    <span class="duration">{{ item.value4 or 5 }}초{% if item.command in ['bus_station_arrival', 'text'] %} × {{ item.value3 or 1 }}회{% endif %}</span>
+                    <div class="actions">
+                        {% for action, icon, title, disabled in [('up', 'up', '위로', loop.first), ('down', 'down', '아래로', loop.last)] %}
+                        <form method="post">{{ fields(action, item.id) }}
+                            <button class="move" aria-label="{{ item.desc }} {{ title }}" title="{{ title }}" {% if disabled %}disabled{% endif %}><i class="bi bi-arrow-{{ icon }}"></i></button>
+                        </form>
+                        {% endfor %}
+                        <button class="btn btn-sm btn-light" data-item="{{ item.id }}">편집</button>
+                        <button class="move text-danger" data-remove="{{ item.id }}" aria-label="{{ item.desc }} 삭제" title="화면 삭제"><i class="bi bi-trash"></i></button>
+                    </div>
+                </li>
+            {% else %}
+                <li class="empty">
+                    <h3>재생할 화면이 없습니다.</h3>
+                    <p>화면을 직접 추가하거나 고진역입구 예시로 시작하세요.</p>
+                    <form method="post">{{ fields('sample') }}<button class="btn btn-outline-primary">샘플 화면 4개 추가</button></form>
+                </li>
+            {% endfor %}
+            </ol>
+            {% endif %}
+        </section>
     </div>
 
-    <label for="terminalSelect">단말기 선택</label>
-    <select class="form-select" id="terminalSelect" onchange="changeTerminal(this.value)">
-        <option value="" selected disabled>단말기를 선택하세요</option>
-        {% for terminal in terminal_list %}
-            <option value="{{ terminal.id }}">{{ terminal.name }}&nbsp;&#40;{{ terminal.id }}&#41;</option>
+    {% call dialog('create', '새 화면 프리셋', 'create', '만들기') %}
+        <label for="create-name">프리셋 이름</label>
+        <input class="form-control" id="create-name" name="name" placeholder="예) 고진역입구 무수막 방면" required autofocus>
+    {% endcall %}
+    {% if current %}
+    {% call dialog('rename', '프리셋 이름 변경', 'rename', '저장') %}
+        <label for="rename-name">프리셋 이름</label>
+        <input class="form-control" id="rename-name" name="name" value="{{ current.name }}" required autofocus>
+    {% endcall %}
+    {% call dialog('delete', '프리셋 삭제', 'delete', '삭제', true) %}
+        {% if assigned %}지정된 단말기가 있습니다. 단말기 지정을 해제한 뒤 삭제하세요.
+        {% else %}‘{{ current.name }}’ 프리셋과 포함된 화면 {{ items|length }}개를 삭제할까요?{% endif %}
+    {% endcall %}
+    {% call dialog('assign', '단말기 지정', 'assign', '지정 저장') %}
+        <p>‘<b>{{ current.name }}</b>’ 프리셋을 사용할 단말기를 선택하세요.</p>
+        <p class="muted">선택한 단말기의 기존 프리셋이 교체됩니다. 선택을 취소하면 이 프리셋의 지정이 해제됩니다.</p>
+        {% for t in terminals %}
+        <label class="device">
+            <input type="checkbox" name="terminal_id" value="{{ t.id }}" class="form-check-input" {% if t.playlist_id == current.id %}checked{% endif %}>
+            <span>{{ t.name }} <small>#{{ t.id }}</small></span>
+            <small>{{ t.playlist_name or '미지정' }}</small>
+        </label>
+        {% else %}
+        <a href="{{ url_for('router.client.manage.terminal.index') }}">단말기 등록하기</a>
         {% endfor %}
-    </select>
-    <p class="form-text">활성 화면은 정렬 순서대로 재생됩니다. 반복 횟수는 기본 1회, 표시 시간은 기본 5초입니다.</p>
-    <table class="table mt-3">
-        <thead>
-            <tr>
-                <th scope="col">ID</th>
-                <th scope="col">TID</th>
-                <th scope="col">Preset</th>
-                <th scope="col">Is Active</th>
-                <th scope="col">Order ID</th>
-                <th scope="col">Desc</th>
-                <th scope="col">Value1</th>
-                <th scope="col">Value2</th>
-                <th scope="col">Value3</th>
-                <th scope="col">Value4</th>
-                <th scope="col">Created At</th>
-            </tr>
-        </thead>
-        <tbody id="screenShowList">
-            <tr>
-                <td colspan="11" class="text-center">단말기를 선택하십시오.</td>
-            </tr>
-        </tbody>
-    </table>
-</div>
-
-<!-- Update Modal -->
-{% for screenShow in screen_show_list %}
-<div class="modal fade" id="updateScreenShowModal{{ screenShow.id }}" tabindex="-1" aria-labelledby="updateScreenShowModalLabel{{ screenShow.id }}" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-scrollable">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h1 class="modal-title fs-5" id="updateScreenShowModalLabel{{ screenShow.id }}">화면 정보 수정</h1>
-            </div>
-            <div class="modal-body">
-                <div class="mb-2">
-                    <label for="updateScreenShowId" class="col-form-label">ID</label>
-                    <input type="text" class="form-control" id="updateScreenShowId{{ screenShow.id }}" name="id" value="{{ screenShow.id }}" disabled>
-                </div>
-                <div class="mb-2">
-                    <label for="updateScreenShowTerminalId" class="col-form-label">단말기ID</label>
-                    <input type="text" class="form-control" id="updateScreenShowTerminalId{{ screenShow.id }}" name="terminal_id" value="{{ screenShow.terminal_id }}" disabled>
-                </div>
-                <div class="mb-2">
-                    <label for="updateScreenShowScreenPresetId" class="col-form-label">프리셋</label>
-                    <select class="form-select" id="updateScreenShowScreenPresetId{{ screenShow.id }}" name="screen_preset_id">
-                        {% for screenPreset in screen_preset_list %}
-                            <option {% for n in range(1,5) %}data-desc{{ n }}="{{ screenPreset['value' ~ n ~ '_desc'] }}" {% endfor %}value="{{ screenPreset.id }}" {% if screenPreset.id == screenShow.screen_preset_id %}selected{% endif %}>{{ screenPreset.name }}&nbsp;&#40;{{ screenPreset.id }}&#41;</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div class="mb-2">
-                    <label for="updateScreenShowIsActive" class="col-form-label">활성화</label>
-                    <select class="form-select" id="updateScreenShowIsActive{{ screenShow.id }}" name="is_active">
-                        <option value="true" {% if screenShow.is_active %}selected{% endif %}>활성화</option>
-                        <option value="false" {% if not screenShow.is_active %}selected{% endif %}>비활성화</option>
-                    </select>
-                </div>
-                <div class="mb-2">
-                    <label for="updateScreenShowOrderId" class="col-form-label">정렬 순서</label>
-                    <input type="number" class="form-control" id="updateScreenShowOrderId{{ screenShow.id }}" name="order_id" min="1" value="{{ screenShow.order_id }}">
-                </div>
-                <div class="mb-2">
-                    <label for="updateScreenShowDesc" class="col-form-label">설명</label>
-                    <input type="text" class="form-control" id="updateScreenShowDesc{{ screenShow.id }}" name="desc" value="{{ screenShow.desc }}">
-                </div>
-                <div class="mb-2">
-                    <label for="updateScreenShowValue1" class="col-form-label">값1&nbsp;<span style="font-size: 0.8em;" class="text-muted">&#40;{{ screenShow.preset_info.value1_desc }}&#41;</span></label>
-                    <input type="text" class="form-control" id="updateScreenShowValue1{{ screenShow.id }}" name="value1" value="{{ screenShow.value1 or '' }}">
-                </div>
-                <div class="mb-2">
-                    <label for="updateScreenShowValue2" class="col-form-label">값2&nbsp;<span style="font-size: 0.8em;" class="text-muted">&#40;{{ screenShow.preset_info.value2_desc }}&#41;</span></label>
-                    <input type="text" class="form-control" id="updateScreenShowValue2{{ screenShow.id }}" name="value2" value="{{ screenShow.value2 or '' }}">
-                </div>
-                <div class="mb-2">
-                    <label for="updateScreenShowValue3" class="col-form-label">값3&nbsp;<span style="font-size: 0.8em;" class="text-muted">&#40;{{ screenShow.preset_info.value3_desc }}&#41;</span></label>
-                    <input type="text" class="form-control" id="updateScreenShowValue3{{ screenShow.id }}" name="value3" value="{{ screenShow.value3 or '' }}">
-                </div>
-                <div class="mb-2">
-                    <label for="updateScreenShowValue4" class="col-form-label">값4&nbsp;<span style="font-size: 0.8em;" class="text-muted">&#40;{{ screenShow.preset_info.value4_desc }}&#41;</span></label>
-                    <input type="text" class="form-control" id="updateScreenShowValue4{{ screenShow.id }}" name="value4" value="{{ screenShow.value4 or '' }}">
-                </div>
-                <div class="mb-2">
-                    <label for="updateScreenShowCreatedAt" class="col-form-label">생성일</label>
-                    <input type="text" class="form-control" id="updateScreenShowCreatedAt{{ screenShow.id }}" name="created_at" value="{{ screenShow.created_at }}" disabled>
-                </div>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-danger" onclick="deleteScreenShow({{ screenShow.id }})">삭제</button>
-                <button type="button" class="btn btn-primary" onclick="updateScreenShowSubmit({{ screenShow.id }})">수정</button>
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">취소</button>
-            </div>
+    {% endcall %}
+    {% call dialog('remove', '화면 삭제', 'remove', '삭제', true) %}
+        <input type="hidden" name="item_id">
+        <strong id="remove-name"></strong> 화면을 이 프리셋에서 삭제할까요?
+    {% endcall %}
+    {% call dialog('edit', '화면 추가', 'save', '저장') %}
+        <input type="hidden" name="item_id">
+        <div class="field-grid">
+            <label>화면 종류
+                <select name="command" class="form-select">
+                {% for command, fields in types.items() %}<option value="{{ command }}">{{ fields[0] }}</option>{% endfor %}
+                </select>
+            </label>
+            <label>재생 순서<input type="number" min="1" name="order_id" class="form-control" required></label>
+            <label class="wide">화면 이름<input name="desc" class="form-control" placeholder="비워 두면 화면 종류를 사용합니다."></label>
+            <label class="wide"><span></span><input class="form-control" name="value1" required></label>
+            <label class="wide" hidden>표시할 문구<textarea name="message" rows="3" class="form-control" disabled></textarea></label>
+            <label><span></span><input class="form-control" name="value2"></label>
+            <label><span></span><input class="form-control" name="value3"></label>
+            <label>표시 시간(초)<input name="value4" type="number" min="1" class="form-control" required></label>
+            <label class="align-self-end pb-2"><input class="form-check-input" type="checkbox" name="is_active" value="1"> 화면 활성화</label>
         </div>
-    </div>
-</div>
-{% endfor %}
-
-<!-- Create Modal -->
-<div class="modal fade" id="createScreenPresetModal" tabindex="-1" aria-labelledby="createScreenPresetModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-scrollable">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h1 class="modal-title fs-5" id="createScreenPresetModalLabel">화면 생성</h1>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-            </div>
-            <div class="modal-body">
-                <div class="mb-2">
-                    <label for="terminalId" class="col-form-label">단말기ID &#40;자동&#41;</label>
-                    <input type="text" class="form-control" id="createScreenPresetTerminalId" name="terminal_id" disabled>
-                </div>
-                <div class="mb-2">
-                    <label for="name" class="col-form-label">프리셋</label>
-                    <select class="form-select" id="createScreenShowScreenPresetId" name="screen_preset_id">
-                        <option value="" selected disabled>&#40;프리셋을 선택하십시오&#41;</option>
-                        {% for screenPreset in screen_preset_list %}
-                            <option {% for n in range(1,5) %}data-desc{{ n }}="{{ screenPreset['value' ~ n ~ '_desc'] }}" {% endfor %}value="{{ screenPreset.id }}">{{ screenPreset.name }}&nbsp;&#40;{{ screenPreset.id }}&#41;</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div class="mb-2">
-                    <label for="command" class="col-form-label">활성화</label>
-                    <select class="form-select" id="createScreenShowIsActive" name="is_active">
-                        <option value="true">활성화</option>
-                        <option value="false">비활성화</option>
-                    </select>
-                </div>
-                <div class="mb-2">
-                    <label for="order_id" class="col-form-label">정렬 순서</label>
-                    <input type="number" class="form-control" id="createScreenShowOrderId" name="order_id" min="1" value="1">
-                </div>
-                <div class="mb-2">
-                    <label for="desc" class="col-form-label">설명</label>
-                    <input type="text" class="form-control" id="createScreenShowDesc" name="desc">
-                </div>
-                <div class="mb-2">
-                    <label for="value1" class="col-form-label">값1</label>
-                    <input type="text" class="form-control" id="createScreenShowValue1" name="value1">
-                </div>
-                <div class="mb-2">
-                    <label for="value2" class="col-form-label">값2</label>
-                    <input type="text" class="form-control" id="createScreenShowValue2" name="value2">
-                </div>
-                <div class="mb-2">
-                    <label for="value3" class="col-form-label">값3</label>
-                    <input type="text" class="form-control" id="createScreenShowValue3" name="value3">
-                </div>
-                <div class="mb-2">
-                    <label for="value4" class="col-form-label">값4</label>
-                    <input type="text" class="form-control" id="createScreenShowValue4" name="value4">
-                </div>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">취소</button>
-                <button type="button" class="btn btn-primary" onclick="createScreenShowSubmit()">생성</button>
-            </div>
-        </div>
-    </div>
-</div>
-
-{% endblock body %}
-
+        <small id="type-help" class="muted d-block mt-3"></small>
+    {% endcall %}
+    {% endif %}
+</main>
+{% endblock %}
 {% block scripts %}
-<script>
-    let selectedTerminalId = '';
-    document.querySelectorAll('select[name="screen_preset_id"]').forEach(select => {
-        function describe() {
-            const option = select.selectedOptions[0];
-            select.closest('.modal-body').querySelectorAll('input[name^="value"]').forEach((input, index) => {
-                const number = index + 1;
-                const desc = option?.dataset['desc' + number] || '';
-                const label = input.previousElementSibling;
-                label.htmlFor = input.id;
-                label.textContent = '값' + number + (desc ? ' (' + desc + ')' : '');
-                input.parentElement.hidden = desc === '미사용';
-            });
-        }
-        select.addEventListener('change', describe);
-        describe();
-    });
-    
-    function updateScreenShowModalShow(screenShowId) {
-        $('#updateScreenShowModal' + screenShowId).modal('show');
-    }
-
-    function updateScreenShowSubmit(screenShowId) {
-        const terminal_id = $('#updateScreenShowTerminalId' + screenShowId).val();
-        const screen_preset_id = $('#updateScreenShowScreenPresetId' + screenShowId).val();
-        const is_active = $('#updateScreenShowIsActive' + screenShowId).val() === 'true';
-        const order_id = $('#updateScreenShowOrderId' + screenShowId).val();
-        const desc = $('#updateScreenShowDesc' + screenShowId).val();
-        const value1 = $('#updateScreenShowValue1' + screenShowId).val() || '';
-        const value2 = $('#updateScreenShowValue2' + screenShowId).val() || '';
-        const value3 = $('#updateScreenShowValue3' + screenShowId).val() || '';
-        const value4 = $('#updateScreenShowValue4' + screenShowId).val() || '';
-        if (!terminal_id || !screen_preset_id || is_active === undefined || is_active === null || !order_id || !desc) {
-            alert('누락된 값을 확인하십시오.');
-            return;
-        }
-        $.ajax({
-            url: '{{ url_for("router.client.manage.terminal_showmanage.update") }}',
-            type: 'PUT',
-            contentType: 'application/json',
-            data: JSON.stringify({ id: screenShowId, terminal_id, screen_preset_id, is_active, order_id, desc, value1, value2, value3, value4 }),
-            success: (response) => {
-                alert(response.message);
-                $('#updateScreenShowModal' + screenShowId).modal('hide');
-                updateScreenShowList();
-            },
-            error: (error) => {
-                alert(error?.responseJSON?.message || '수정 중 오류가 발생했습니다.');
-                return;
-            }
-        });
-    }
-
-    function deleteScreenShow(screenShowId) {
-        if (!confirm('해당 화면을 삭제하시겠습니까?')) {
-            return;
-        }
-        $.ajax({
-            url: '{{ url_for("router.client.manage.terminal_showmanage.delete") }}',
-            type: 'DELETE',
-            contentType: 'application/json',
-            data: JSON.stringify({ id: screenShowId }),
-            success: (response) => {
-                alert(response.message);
-                $('#updateScreenShowModal' + screenShowId).modal('hide');
-                reloadPage();
-            },
-            error: (error) => {
-                alert(error?.responseJSON?.message || '삭제 중 오류가 발생했습니다.');
-                return;
-            }
-        });
-    }
-
-    function createScreenPresetModalShow() {
-        if (!selectedTerminalId) {
-            alert('단말기를 선택하십시오.');
-            return;
-        }
-
-        $('#createScreenPresetModal').modal('show');
-    }
-
-    function updateScreenShowList() {
-        $.ajax({
-            url: '{{ url_for("router.client.manage.terminal_showmanage.get_list_by_terminal_id") }}?terminal_id=' + selectedTerminalId,
-            type: 'GET',
-            success: (response) => {
-                $('#screenShowList').html('');
-                if (!response.data.length) {
-                    $('#screenShowList').append('<tr><td colspan="11" class="text-center">등록된 화면이 없습니다. <button class="btn btn-outline-primary btn-sm" onclick="addSample()">고진역입구 샘플 4개 추가</button></td></tr>');
-                }
-                response.data.forEach(item => {
-                    const row = $('<tr>').css('cursor', 'pointer').on('click', () => updateScreenShowModalShow(item.id));
-                    [item.id, item.terminal_id, item.preset_info.name, item.is_active ? '활성화' : '비활성화',
-                     item.order_id, item.desc, item.value1, item.value2, item.value3, item.value4, item.created_at]
-                        .forEach(value => row.append($('<td>').text(value ?? '')));
-                    $('#screenShowList').append(row);
-                });
-            },
-            error: (error) => {
-                $('#screenShowList').html('');
-                $('#screenShowList').append(`
-                    <tr>
-                        <td colspan="11" class="text-center">${error?.responseJSON?.message || '조회 중 오류가 발생했습니다.'}</td>
-                    </tr>
-                `);
-            }
-        });
-    }
-
-    function addSample() {
-        $.ajax({
-            url: '{{ url_for("router.client.manage.terminal_showmanage.add_sample") }}',
-            type: 'POST',
-            contentType: 'application/json',
-            data: JSON.stringify({terminal_id: selectedTerminalId}),
-            success: () => reloadPage(),
-            error: xhr => alert(xhr.responseJSON?.message || '샘플을 추가하지 못했습니다.')
-        });
-    }
-
-    function changeTerminal(terminalId) {
-        $('#createScreenPresetTerminalId').val(terminalId);
-        $('#createScreenPresetName').val('');
-        selectedTerminalId = terminalId;
-        sessionStorage.setItem('bitmsTerminal', terminalId);
-        updateScreenShowList();
-    }
-
-    function createScreenShowSubmit() {
-        const terminal_id = $('#createScreenPresetTerminalId').val();
-        const screen_preset_id = $('#createScreenShowScreenPresetId').val();
-        const is_active = $('#createScreenShowIsActive').val() === 'true';
-        const order_id = $('#createScreenShowOrderId').val();
-        const desc = $('#createScreenShowDesc').val();
-        const value1 = $('#createScreenShowValue1').val() || '';
-        const value2 = $('#createScreenShowValue2').val() || '';
-        const value3 = $('#createScreenShowValue3').val() || '';
-        const value4 = $('#createScreenShowValue4').val() || '';
-        if (!terminal_id || !screen_preset_id || is_active === undefined || is_active === null || !order_id || !desc) {
-            alert('누락된 값을 확인하십시오.');
-            return;
-        }
-        $.ajax({
-            url: '{{ url_for("router.client.manage.terminal_showmanage.create") }}',
-            type: 'POST',
-            contentType: 'application/json',
-            data: JSON.stringify({ terminal_id, screen_preset_id, is_active, order_id, desc, value1, value2, value3, value4 }),
-            success: (response) => {
-                alert(response.message);
-                $('#createScreenPresetModal').modal('hide');
-                reloadPage();
-            },
-            error: (error) => {
-                alert(error?.responseJSON?.message || '생성 중 오류가 발생했습니다.');
-                return;
-            }
-        });
-    }
-    $(function () {
-        const select = document.getElementById('terminalSelect');
-        const saved = sessionStorage.getItem('bitmsTerminal');
-        if (Array.from(select.options).some(o => o.value === saved)) select.value = saved;
-        if (select.value) changeTerminal(select.value);
-    });
-</script>
-{% endblock scripts %}
+<script id="screen-data" type="application/json">{{ {'types': types, 'items': items}|tojson }}</script>
+<script src="{{ url_for('static', filename='screens.js') }}"></script>
+{% endblock %}
