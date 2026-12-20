@@ -163,6 +163,7 @@
         fields.is_active.checked = !row || !!row.is_active;
         setType(row);
         edit.querySelector('[data-bs-target="#remove"]').hidden = !row;
+        edit.querySelector('[data-action="copy_item"]').hidden = !row;
         if (row) {
             root.querySelector('#remove [name=item_id]').value = row.id;
             document.getElementById('remove-name').textContent = row.desc;
@@ -180,6 +181,7 @@
         if (form.method !== 'post') return;
         event.preventDefault();
         const body = new FormData(form);
+        if (event.submitter?.dataset.action) body.set('action', event.submitter.dataset.action);
         if (body.has('message')) body.set('value1', body.get('message'));
         const button = event.submitter || form.querySelector('button:not([type=button])');
         const error = form.querySelector('.form-error');

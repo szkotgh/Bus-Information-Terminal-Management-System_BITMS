@@ -171,6 +171,50 @@ class BitmsTests(unittest.TestCase):
         self.assertEqual(len(screen_show.management_view(1)['playlists']), 1)
         self.assertEqual(len(screens()), 2)
 
+    @patch('router.client.manage.terminal_showmanage.socketio')
+    def test_copy_individual_screen(self, socketio):
+        self.register()
+        terminal.create_terminal('BIT', 'local')
+        conn = db.get_db_connection()
+        self.addCleanup(conn.close)
+        with conn:
+            pid = screen_show.create(conn, '원본')
+            other = screen_show.create(conn, '별도')
+            screen_show.add_sample(conn, pid)
+            screen_show.assign(conn, pid, {1})
+            conn.execute("UPDATE playlist_item SET order_id=1 WHERE id=2")
+            conn.execute("UPDATE playlist_item SET order_id=10 WHERE id=4")
+        path = '/client/manage/terminal_showmanage'
+        page = self.client.get(path).text
+        self.assertIn('고진역입구 버스정보 화면 복사', page)
+        self.assertIn('>화면 복사</button>', page)
+        csrf = re.search(r'name="csrf-token" content="([^"]+)"', page)[1]
+
+        def copy(item_id, playlist_id=pid, **values):
+            return self.client.post(path, data=dict(action='copy_item', playlist_id=playlist_id,
+                                                    item_id=item_id, **values),
+                                    headers={'X-CSRFToken': csrf, 'X-Requested-With': 'XMLHttpRequest'})
+
+        self.assertEqual(copy(1, other).status_code, 400)
+        self.assertEqual(copy(999).status_code, 400)
+        self.assertEqual(copy(1).status_code, 200)
+        items = screen_show.management_view(pid)['items']
+        self.assertEqual([(i['id'], i['order_id']) for i in items], [(1,1), (5,2), (2,3), (3,4), (4,10)])
+        self.assertEqual(items[1], dict(items[0], id=5, order_id=2))
+        text = 'c0;빨강 c4;청록\n흰색'
+        response = copy(4, command='text', desc='수정본', order_id=10, value1=text, value3=3, value4=8)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('prompt', response.json)
+        original, changed = screen_show.management_view(pid)['items'][-2:]
+        self.assertEqual(original, items[-1])
+        self.assertEqual((changed['value1'], changed['value3'], changed['value4'], changed['is_active']),
+                         (text, '3', '8', 0))
+        self.assertEqual(copy(changed['id']).status_code, 200)
+        self.assertEqual(screen_show.management_view(pid)['items'][-1], dict(changed, id=7, order_id=12))
+        self.assertEqual(screen_show.management_view(other)['items'], [])
+        self.assertEqual(screen_show.deployment(1, start=False), {'revision': 0})
+        socketio.emit.assert_not_called()
+
     def test_text_color_codes(self):
         self.register()
         terminal.create_terminal('BIT', 'test')

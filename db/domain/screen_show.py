@@ -128,15 +128,39 @@ def assign(conn, playlist_id, terminal_ids):
 
 def save_item(conn, playlist_id, item_id, values):
     if item_id is None:
-        conn.execute("""
+        return conn.execute("""
             INSERT INTO playlist_item(command,is_active,order_id,desc,value1,value2,value3,value4,playlist_id)
             VALUES (?,?,?,?,?,?,?,?,?)
-        """, (*values, playlist_id))
+        """, (*values, playlist_id)).lastrowid
     elif not conn.execute("""
             UPDATE playlist_item SET command=?,is_active=?,order_id=?,desc=?,value1=?,value2=?,value3=?,value4=?
             WHERE playlist_id=? AND id=?
     """, (*values, playlist_id, item_id)).rowcount:
         raise ValueError("프리셋에 해당 화면이 없습니다.")
+
+
+def copy_item(conn, playlist_id, item_id, values=None):
+    source = conn.execute("SELECT * FROM playlist_item WHERE playlist_id=? AND id=?",
+                          (playlist_id, item_id)).fetchone()
+    if not source:
+        raise ValueError("프리셋에 해당 화면이 없습니다.")
+
+    # Shift only the rows that need space, preserving gaps and the order of tied rows.
+    order = source['order_id'] + 1
+    following = conn.execute("""
+        SELECT id, order_id FROM playlist_item
+        WHERE playlist_id=? AND (order_id, id) > (?, ?) ORDER BY order_id, id
+    """, (playlist_id, source['order_id'], item_id)).fetchall()
+    for position, row in enumerate(following, order + 1):
+        if row['order_id'] >= position:
+            break
+        conn.execute("UPDATE playlist_item SET order_id=? WHERE id=?", (position, row['id']))
+
+    if values is None:
+        values = tuple(source[key] for key in ('command', 'is_active', 'order_id', 'desc',
+                                               'value1', 'value2', 'value3', 'value4'))
+    command, active, _, *content = values
+    return save_item(conn, playlist_id, None, (command, active, order, *content))
 
 
 def move_item(conn, playlist_id, item_id, direction):

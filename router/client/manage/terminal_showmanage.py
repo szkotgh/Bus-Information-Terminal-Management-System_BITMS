@@ -57,6 +57,11 @@ def change(conn, form, notifications):
         raise ValueError("프리셋을 다시 선택하세요.")
     if action == 'copy':
         return screen_show.duplicate(conn, preset), "프리셋을 복사했습니다. 사용할 단말기를 지정하세요."
+    if action == 'copy_item':
+        item_id = positive(form.get('item_id'))
+        values = item_values(form) if 'command' in form else None
+        new_id = screen_show.copy_item(conn, pid, item_id, values)
+        return pid, f"원본 바로 다음에 화면을 복사했습니다. (새 ID {new_id})"
     if action == 'rename':
         conn.execute("UPDATE screen_playlist SET name=? WHERE id=?", (name, pid))
         return pid, "프리셋 이름을 변경했습니다."
