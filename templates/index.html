@@ -10,7 +10,7 @@
             </div>
             <div class="align-self-end">
                 {% if is_login %}
-                <span>{{ current.username }} · {{ current.ip }}</span> | <a href="{{ url_for('router.client.logout') }}">Logout</a>
+                <span>{{ current.username }}({{ current.ip }})</span> | <a href="{{ url_for('router.client.logout') }}">Logout</a>
                 {% else %}
                 <a href="{{ url_for('router.client.login') }}">Login</a>
                 {% endif %}
@@ -31,12 +31,6 @@
             <a href="{{ url_for('router.client.manage.terminal_showmanage.index') }}" class="list-group-item list-group-item-action">
                 화면 관리
             </a>
-            <a href="{{ url_for('router.client.manage.weather.index') }}" class="list-group-item list-group-item-action">
-                &nbsp;&nbsp;&nbsp;&nbsp;&gt;&nbsp;&nbsp;날씨 관리
-            </a>
-            <a href="{{ url_for('router.client.manage.everline.index') }}" class="list-group-item list-group-item-action">
-                &nbsp;&nbsp;&nbsp;&nbsp;&gt;&nbsp;&nbsp;에버라인 관리
-            </a>
             <a href="{{ url_for('router.client.manage.terminal_status.index') }}" class="list-group-item list-group-item-action">
                 단말기 상태 확인
             </a>
@@ -52,6 +46,9 @@
             </a>
             <a href="{{ url_for('router.client.manage.password.index') }}" class="list-group-item list-group-item-action">
                 비밀번호 변경
+            </a>
+            <a href="{{ url_for('router.client.manage.swagger.index') }}" class="list-group-item list-group-item-action">
+                API 문서 (Swagger)
             </a>
             <a href="https://www.gbis.go.kr/gbis2014/publicService.action?cmd=mBusRoute" target="_blank" class="list-group-item list-group-item-action">
                 <span class="bi bi-box-arrow-up-right"></span>&nbsp;&nbsp;경기버스정보 메뉴얼

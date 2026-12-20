@@ -1,0 +1,30 @@
+{% extends 'base.html' %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('.static', filename='swagger-ui.css') }}">
+<style>
+    #swagger-ui .wrapper { padding: 0; }
+    #swagger-ui .info { margin: 1.5rem 0; }
+    #swagger-ui .scheme-container { box-shadow: none; padding: 0 0 1rem; margin: 0; }
+    #swagger-ui .opblock-tag { font-size: 1.25rem; }
+    #swagger-ui .opblock-summary-path { overflow-wrap: anywhere; }
+</style>
+{% endblock %}
+
+{% block body %}
+<div class="container" id="swagger-ui"></div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('.static', filename='swagger-ui-bundle.js') }}"></script>
+<script>
+    SwaggerUIBundle({
+        dom_id: '#swagger-ui',
+        url: {{ url_for('.spec') | tojson }},
+        validatorUrl: null,
+        persistAuthorization: false,
+        deepLinking: true,
+        defaultModelsExpandDepth: -1
+    });
+</script>
+{% endblock %}

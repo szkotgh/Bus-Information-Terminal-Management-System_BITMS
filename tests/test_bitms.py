@@ -45,8 +45,8 @@ class BitmsTests(unittest.TestCase):
         second = app.test_client()
         self.assertEqual(self.submit('/client/login', dict(username='second', password='wrong'), second).status_code, 401)
         self.assertEqual(self.submit('/client/login', dict(username='second', password='Test-Only!2026'), second).status_code, 302)
-        for path in ['accounts', 'session', 'terminal', 'terminal_showmanage', 'weather',
-                     'everline', 'audio', 'terminal_livescreen', 'terminal_status', 'password']:
+        for path in ['accounts', 'session', 'terminal', 'terminal_showmanage', 'swagger',
+                     'audio', 'terminal_livescreen', 'terminal_status', 'password']:
             self.assertEqual(second.get('/client/manage/' + path).status_code, 200, path)
         self.assertEqual(second.get('/client/manage/screen_preset').status_code, 404)
         self.assertEqual(second.get('/client/manage/screen_preset/list').status_code, 404)
@@ -58,6 +58,36 @@ class BitmsTests(unittest.TestCase):
         self.assertIsNotNone(account.authenticate('second', 'Updated-2026!'))
         self.assertEqual(second.get('/client/manage/accounts').status_code, 302)
         self.assertEqual(self.client.get('/client/manage/accounts').status_code, 200)
+
+    def test_swagger_requires_login_and_documents_terminal_api(self):
+        path = '/client/manage/swagger'
+        for suffix in ('', '/openapi.json', '/assets/swagger-ui-bundle.js'):
+            self.assertEqual(self.client.get(path + suffix).location, '/client/login')
+        self.register()
+        home = self.client.get('/client').text
+        self.assertIn('owner(127.0.0.1)', home)
+        self.assertIn('API 문서 (Swagger)', home)
+        for legacy, label in [('weather', '날씨 관리'), ('everline', '에버라인 관리')]:
+            self.assertNotIn(label, home)
+            self.assertTrue(self.client.get('/client/manage/' + legacy).location.startswith(path + '#/'))
+        page = self.client.get(path).text
+        self.assertIn('SwaggerUIBundle(', page)
+        self.assertIn('validatorUrl: null', page)
+        for asset in ('swagger-ui-bundle.js', 'swagger-ui.css'):
+            with self.client.get(path + '/assets/' + asset) as response:
+                self.assertEqual(response.status_code, 200)
+        spec = self.client.get(path + '/openapi.json').json
+        self.assertEqual(spec['components']['securitySchemes']['TerminalToken']['scheme'], 'bearer')
+        self.assertEqual(spec['security'], [{'TerminalToken': []}])
+        routes = {(rule.rule, method.lower()) for rule in app.url_map.iter_rules()
+                  if rule.endpoint.startswith('router.api.') for method in rule.methods - {'OPTIONS', 'HEAD'}}
+        self.assertEqual(routes, {(url, method) for url, methods in spec['paths'].items() for method in methods})
+        for url, method in routes:
+            operation = spec['paths'][url][method]
+            public = url in ('/api/weather', '/api/bus')
+            self.assertEqual(operation.get('security') == [], public)
+            self.assertEqual(self.client.open(url, method=method.upper()).status_code, 200 if public else 401)
+        self.assertIn('audio/wav', spec['paths']['/api/tts/arrival']['post']['responses']['200']['content'])
 
     def test_inline_password_errors(self):
         self.register()
@@ -186,7 +216,7 @@ class BitmsTests(unittest.TestCase):
             conn.execute("UPDATE playlist_item SET order_id=10 WHERE id=4")
         path = '/client/manage/terminal_showmanage'
         page = self.client.get(path).text
-        self.assertIn('고진역입구 버스정보 화면 복사', page)
+        self.assertNotIn('bi-copy', page)
         self.assertIn('>화면 복사</button>', page)
         csrf = re.search(r'name="csrf-token" content="([^"]+)"', page)[1]
 
