@@ -43,8 +43,6 @@ def get_audio_file_list() -> db.DBResultDTO:
         cursor.execute("SELECT * FROM audio_files ORDER BY created_at DESC")
         result = cursor.fetchall()
         db.close_db_connection(conn)
-        if not result:
-            return db.DBResultDTO(success=False, message="파일이 존재하지 않습니다.")
         return db.DBResultDTO(success=True, message="성공적으로 조회되었습니다.", data=result)
     except Exception as e:
         return db.DBResultDTO(success=False, message=str(e))

@@ -102,36 +102,26 @@ def check_login_session(f):
 def login_required(f):
     @functools.wraps(f)
     def decorated_function(*args, **kwargs):
-        if 'session_id' not in session:
+        def denied(message):
+            if hasattr(request, 'sid'):
+                return False
             session.clear()
-            flash('로그인 후 작업하십시오.', 'warning')
+            flash(message, 'warning')
             return redirect(url_for('router.client.login'))
-        
-        session_result = db_session.get_session_by_session_id(session.get('session_id'))
-        if not session_result.success:
-            session.clear()
-            flash('다시 로그인하십시오.', 'error')
-            return redirect(url_for('router.client.login'))
-        
-        if session_result.data['status'] == constants.STATUS_INACTIVE:
-            session.clear()
-            flash('만료된 세션입니다. 다시 로그인하십시오.', 'error')
-            return redirect(url_for('router.client.login'))
-        if session_result.data['status'] == constants.STATUS_BLOCKED:
-            session.clear()
-            flash('차단된 세션입니다. 다시 로그인하십시오.', 'error')
-            return redirect(url_for('router.client.login'))
-        
-        expected_checksum = utils.create_session_checksum_from_request()
-        if session_result.data['checksum'] != expected_checksum:
-            db_session.block_session_by_session_id(session.get('session_id'))
-            session.clear()
-            flash('유효하지 않은 세션입니다. 다시 로그인하십시오.', 'error')
-            return redirect(url_for('router.client.login'))
-        
-        g.session = session_result
+
+        sid = session.get('session_id')
+        if not sid:
+            return denied('로그인 후 작업하십시오.')
+        result = db_session.get_session_by_session_id(sid)
+        if not result.success or result.data['status'] != constants.STATUS_ACTIVE:
+            return denied('만료되거나 차단된 세션입니다. 다시 로그인하십시오.')
+        if result.data['checksum'] != utils.create_session_checksum_from_request():
+            db_session.block_session_by_session_id(sid)
+            return denied('유효하지 않은 세션입니다. 다시 로그인하십시오.')
+        g.session = result
         return f(*args, **kwargs)
     return decorated_function
+
 
 def not_login_required(f):
     @functools.wraps(f)

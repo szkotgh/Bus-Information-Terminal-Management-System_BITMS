@@ -1,0 +1,18 @@
+<form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if legacy %}
+    <label for="previous_password" class="form-label">기존 관리 비밀번호</label>
+    <input type="password" id="previous_password" name="previous_password" autocomplete="current-password" class="form-control mb-3" required>
+    {% endif %}
+    <label for="username" class="form-label">아이디</label>
+    <input id="username" name="username" maxlength="64" value="{{ request.form.get('username','') }}" autocomplete="username" class="form-control mb-3" required>
+    <label for="password" class="form-label">비밀번호</label>
+    <input id="password" name="password" type="password" class="form-control" required
+           autocomplete="{{ 'new-password' if creating else 'current-password' }}" {% if creating %}minlength="8"{% endif %}>
+    {% if creating %}
+    <div class="form-text">공백 없이 영문, 숫자, 기호로 8자 이상 입력하세요.</div>
+    <label for="confirm_password" class="form-label mt-3">비밀번호 확인</label>
+    <input id="confirm_password" type="password" name="confirm_password" autocomplete="new-password" class="form-control" required>
+    {% endif %}
+    <button type="submit" class="btn btn-primary mt-3">{{ action }}</button>
+</form>

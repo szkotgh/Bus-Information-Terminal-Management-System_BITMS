@@ -12,8 +12,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 AUDIO_FILE_UPLOAD_PATH = os.path.abspath(os.path.join('db', 'audio_files'))
-MAX_AUDIO_FILE_UPLOAD_SIZE = int(os.environ['MAX_AUDIO_FILE_UPLOAD_SIZE'])
-MAX_AUDIO_FOLDER_SIZE = int(os.environ['MAX_AUDIO_FOLDER_SIZE'])
+MAX_AUDIO_FILE_UPLOAD_SIZE = int(os.getenv('MAX_AUDIO_FILE_UPLOAD_SIZE', '50000000'))
+MAX_AUDIO_FOLDER_SIZE = int(os.getenv('MAX_AUDIO_FOLDER_SIZE', '500000000'))
 
 bp = Blueprint('audio_files', __name__, url_prefix='/audio')
 file_bp = Blueprint('files', __name__, url_prefix='/files')
@@ -46,7 +46,7 @@ def index():
     max_folder_size = MAX_AUDIO_FOLDER_SIZE
     total_folder_size = get_total_folder_size()
     audio_file_list_result = db_audio_file.get_audio_file_list()
-    host_domain = os.environ['HOST_DOMAIN']
+    host_domain = os.getenv('HOST_DOMAIN') or request.host
 
     return render_template('manage/terminal/audio_files.html', terminal_list=terminal_list_result, max_upload_size=max_upload_size, max_folder_size=max_folder_size, total_folder_size=total_folder_size, audio_file_list=audio_file_list_result.data, host_domain=host_domain)
 

@@ -38,7 +38,7 @@ def get_list_by_terminal_id():
     list_result = db_screen_preset.get_screen_preset_list()
     if not list_result.success:
         return utils.ResultDTO(code=400, message=f"조회에 실패했습니다: {list_result.message}").to_response()
-    return utils.ResultDTO(code=200, message=list_result.message, data=list_result.data).to_response()
+    return utils.ResultDTO(code=200, message=list_result.message, data=[dict(row) for row in list_result.data]).to_response()
 
 
 @bp.route('', methods=['DELETE'])

@@ -10,7 +10,7 @@
             </div>
             <div class="align-self-end">
                 {% if is_login %}
-                <span>{{ login_ip }}</span> | <a href="{{ url_for('router.client.logout') }}">Logout</a>
+                <span>{{ current.username }} · {{ current.ip }}</span> | <a href="{{ url_for('router.client.logout') }}">Logout</a>
                 {% else %}
                 <a href="{{ url_for('router.client.login') }}">Login</a>
                 {% endif %}
@@ -35,7 +35,7 @@
                 &nbsp;&nbsp;&nbsp;&nbsp;&gt;&nbsp;&nbsp;단말기 화면 프리셋 설정
             </a>
             <a href="{{ url_for('router.client.manage.station.index') }}" class="list-group-item list-group-item-action">
-                &nbsp;&nbsp;&nbsp;&nbsp;&gt;&nbsp;&nbsp;등록역 관리
+                &nbsp;&nbsp;&nbsp;&nbsp;&gt;&nbsp;&nbsp;버스 정류소 검색
             </a>
             <a href="{{ url_for('router.client.manage.weather.index') }}" class="list-group-item list-group-item-action">
                 &nbsp;&nbsp;&nbsp;&nbsp;&gt;&nbsp;&nbsp;날씨 관리
@@ -52,6 +52,7 @@
             <a href="{{ url_for('router.client.manage.audio_files.index') }}" class="list-group-item list-group-item-action">
                 오디오 파일 관리
             </a>
+            <a href="{{ url_for('router.client.accounts') }}" class="list-group-item list-group-item-action">관리자 계정 발급 및 조회</a>
             <a href="{{ url_for('router.client.manage.session.index') }}" class="list-group-item list-group-item-action">
                 로그인 세션 관리
             </a>

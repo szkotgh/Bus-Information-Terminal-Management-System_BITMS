@@ -193,12 +193,13 @@
                 
                 serviceDiv.innerHTML = `
                     <div class="d-flex justify-content-between align-items-center mb-1">
-                        <strong class="small">${serviceName}</strong>
+                        <strong class="small"></strong>
                         <span class="badge ${serviceActive === '실행중' ? 'bg-success' : 'bg-secondary'}">${serviceActive}</span>
                     </div>
                     <p class="mb-0 small text-muted">상태: ${serviceEnabled}</p>
                 `;
                 
+                serviceDiv.querySelector('strong').textContent = serviceName;
                 serviceContainer.appendChild(serviceDiv);
             });
         } else {
@@ -209,7 +210,8 @@
     function clearAllDeviceInfo() {
         // system info
         document.getElementById('start-datetime').textContent = '-';
-        document.getElementById('cpu-usage').textContent = '-';
+        document.getElementById('cpu-usage-avg').textContent = '-';
+        document.getElementById('cpu-usages-list').textContent = '-';
         document.getElementById('cpu-temp').textContent = '-';
         updateProgressBar('cpu-usage-bar', 0);
         updateProgressBar('cpu-temp-bar', 0);
@@ -340,7 +342,12 @@
     });
 
     setStatusLabelText('connecting');
-    socket.on('connect', () => setStatusLabelText('connected'));
+    socket.on('connect', () => {
+        setStatusLabelText('connected');
+        if (selectedTerminalId) socket.emit('join_terminal', selectedTerminalId);
+    });
+    socket.on('info', () => setStatusLabelText('단말기 연결됨'));
+    socket.on('error', () => setStatusLabelText('단말기 연결 실패'));
     socket.on('disconnect', () => setStatusLabelText('disconnected'));
     socket.on('connect_error', () => setStatusLabelText('error'));
     if (socket.io && socket.io.on) {
@@ -382,10 +389,9 @@
             audioVolumeButton.disabled = true;
             audioPlayStopButton.disabled = true;
         }, 100);
-        socket.emit('leave_terminal', selectedTerminalId || null);
 
         selectedTerminalId = terminalId;
-        socket.emit('join_terminal', selectedTerminalId);
+        if (socket.connected) socket.emit('join_terminal', selectedTerminalId);
         
         const terminalSelect = document.querySelector('select[onchange="changeTerminal(this.value)"]');
         const selectedOption = terminalSelect.options[terminalSelect.selectedIndex];

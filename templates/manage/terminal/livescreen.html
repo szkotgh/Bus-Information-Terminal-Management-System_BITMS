@@ -84,7 +84,7 @@
 
     setInterval(() => {
         if (lastUpdatedAt && new Date() - lastUpdatedAt > 5000) {
-            screen.src = '';
+            screen.removeAttribute('src');
         }
     }, 1000);
     
@@ -99,7 +99,12 @@
 
 
     setStatusLabelText('connecting');
-    socket.on('connect', () => setStatusLabelText('connected'));
+    socket.on('connect', () => {
+        setStatusLabelText('connected');
+        if (selectedTerminalId) socket.emit('join_terminal', selectedTerminalId);
+    });
+    socket.on('info', () => setStatusLabelText('단말기 연결됨'));
+    socket.on('error', () => setStatusLabelText('단말기 연결 실패'));
     socket.on('disconnect', () => setStatusLabelText('disconnected'));
     socket.on('connect_error', () => setStatusLabelText('error'));
     if (socket.io && socket.io.on) {
@@ -116,12 +121,11 @@
             lastUpdatedAt = '없음';
             refreshTerminalLiveScreenInfo();
             screen.alt = '표시할 화면이 없습니다.';
-            screen.src = '';
+            screen.removeAttribute('src');
         }, 100);
-        socket.emit('leave_terminal', selectedTerminalId || null);
 
         selectedTerminalId = terminalId;
-        socket.emit('join_terminal', selectedTerminalId);
+        if (socket.connected) socket.emit('join_terminal', selectedTerminalId);
     }
 </script>
 {% endblock scripts %}

@@ -5,7 +5,7 @@
     <div class="d-flex justify-content-between">
         <div>
             <h3>비밀번호 변경</h3>
-            <span>관리자 비밀번호를 변경합니다</span>
+            <span>현재 로그인한 계정의 비밀번호를 변경합니다</span>
         </div>
         <div class="align-self-end">
         </div>
@@ -60,7 +60,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     passwordForm.addEventListener('submit', (e) => {
         e.preventDefault();
-        if (!confirm('비밀번호를 변경하시겠습니까?\n모든 세션이 로그아웃됩니다.')) {
+        if (!confirm('비밀번호를 변경하시겠습니까?\n이 계정의 모든 세션이 로그아웃됩니다.')) {
             return;
         }
         passwordForm.submit();

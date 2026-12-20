@@ -18,7 +18,7 @@ def get_list():
     terminal_list_result = db_terminal.get_terminal_list()
     if not terminal_list_result.success:
         return utils.ResultDTO(code=400, message=f"조회에 실패했습니다: {terminal_list_result.message}").to_response()
-    return utils.ResultDTO(code=200, message=terminal_list_result.message, data=terminal_list_result.data).to_json()
+    return utils.ResultDTO(code=200, message=terminal_list_result.message, data=[dict(t) for t in terminal_list_result.data]).to_response()
 
 @bp.route('', methods=['POST'])
 @login_required

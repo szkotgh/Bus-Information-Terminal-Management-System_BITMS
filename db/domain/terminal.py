@@ -55,8 +55,6 @@ def get_terminal_list() -> db.DBResultDTO:
         cursor.execute("SELECT * FROM terminal")
         terminals = cursor.fetchall()
         db.close_db_connection(conn)
-        if not terminals:
-            return db.DBResultDTO(success=False, message="터미널이 없습니다.")
         
         return db.DBResultDTO(success=True, message="성공적으로 조회했습니다.", data=terminals)
     except Exception as e:

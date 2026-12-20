@@ -2,12 +2,12 @@ import db
 import modules.utils as utils
 import modules.constants as constants
 
-def create_session(ip: str, user_agent: str, checksum: str) -> db.DBResultDTO:
+def create_session(account_id: int, ip: str, user_agent: str, checksum: str) -> db.DBResultDTO:
     session_id = utils.generate_uuid()
     try:
         conn = db.get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("INSERT INTO login_session (session_id, ip, user_agent, checksum) VALUES (?, ?, ?, ?)", (session_id, ip, user_agent, checksum))
+        cursor.execute("INSERT INTO login_session (account_id, session_id, ip, user_agent, checksum) VALUES (?, ?, ?, ?, ?)", (account_id, session_id, ip, user_agent, checksum))
         conn.commit()
         db.close_db_connection(conn)
         return db.DBResultDTO(success=True, message="성공적으로 생성되었습니다.", data=session_id)
@@ -18,7 +18,7 @@ def get_session_by_session_id(session_id: str) -> db.DBResultDTO:
     try:
         conn = db.get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM login_session WHERE session_id = ?", (session_id,))
+        cursor.execute("SELECT s.*, a.username FROM login_session s JOIN account a ON a.id=s.account_id WHERE s.session_id = ?", (session_id,))
         session = cursor.fetchone()
         db.close_db_connection(conn)
         if not session:
@@ -44,7 +44,7 @@ def get_session_list() -> db.DBResultDTO:
     try:
         conn = db.get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM login_session ORDER BY created_at DESC")
+        cursor.execute("SELECT s.*, a.username FROM login_session s LEFT JOIN account a ON a.id=s.account_id ORDER BY s.created_at DESC")
         sessions = cursor.fetchall()
         db.close_db_connection(conn)
         return db.DBResultDTO(success=True, message="조회되었습니다.", data=sessions)

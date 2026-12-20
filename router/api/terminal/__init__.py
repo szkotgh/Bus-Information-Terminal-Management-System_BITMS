@@ -1,4 +1,4 @@
-from flask import Blueprint, g
+from flask import Blueprint, g, make_response
 from middleware.auth import terminal_auth_token_required
 import modules.utils as utils
 from modules.extensions import csrf
@@ -18,8 +18,8 @@ def get_screen_preset():
     screen_preset_list_result = db_screen_show.get_screen_show_by_terminal_id(g.terminal.data['id'])
     if not screen_preset_list_result.success:
         return utils.ResultDTO(400, f"조회에 실패했습니다: {screen_preset_list_result.message}").to_response()
-    
-    for index, screen_show in enumerate(screen_preset_list_result.data):
-        if not screen_show['is_active']:
-            screen_preset_list_result.data.pop(index)
-    return utils.ResultDTO(200, screen_preset_list_result.message, data=screen_preset_list_result.data).to_response()
+    active = [row for row in screen_preset_list_result.data if row['is_active']]
+    response = make_response(utils.ResultDTO(200, screen_preset_list_result.message, data=active).to_response())
+    response.headers['X-BITMS-Client-IP'] = utils.get_client_ip()
+    response.headers['Cache-Control'] = 'no-store'
+    return response

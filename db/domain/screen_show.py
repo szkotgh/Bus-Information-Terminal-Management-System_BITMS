@@ -81,10 +81,8 @@ def get_screen_show_by_terminal_id(terminal_id: int) -> db.DBResultDTO:
         conn = db.get_db_connection()
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT * FROM terminal_screen_show WHERE terminal_id = ? ORDER BY order_id ASC", (terminal_id,))
+            "SELECT * FROM terminal_screen_show WHERE terminal_id = ? ORDER BY order_id ASC, id ASC", (terminal_id,))
         screen_show_rows = cursor.fetchall()
-        if not screen_show_rows:
-            return db.DBResultDTO(success=False, message="생성된 정보가 없습니다.")
 
         screen_show_list = []
         for row in screen_show_rows:
@@ -135,3 +133,29 @@ def update_screen_show(screen_show_id: int, terminal_id: int, screen_preset_id: 
         return db.DBResultDTO(success=True, message="성공적으로 수정되었습니다.")
     except Exception as e:
         return db.DBResultDTO(success=False, message=str(e))
+
+
+def add_sample(terminal_id):
+    """Insert the four example screens atomically, only on an empty terminal."""
+    from contextlib import closing
+
+    screens = [
+        ("bus_station_arrival", "고진역입구 버스정보", "228000319", "", "3", "5"),
+        ("bus_station_weather", "고진역입구 날씨정보", "228000319", "", "", "7"),
+        ("everline", "중앙시장-고진-보평", "Y120", "Y121", "Y122", "10"),
+        ("text", "테스트텍스트 출력", r"fm;co;테스트\n테스트", "", "2", "10"),
+    ]
+    with closing(db.get_db_connection()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute("SELECT 1 FROM terminal WHERE id=?", (terminal_id,)).fetchone():
+            raise ValueError("단말기를 확인하세요.")
+        if conn.execute("SELECT 1 FROM terminal_screen_show WHERE terminal_id=?", (terminal_id,)).fetchone():
+            raise ValueError("화면이 없는 단말기에만 샘플을 추가할 수 있습니다.")
+        for order, (command, desc, *values) in enumerate(screens, 1):
+            result = conn.execute("""
+                INSERT INTO terminal_screen_show
+                (terminal_id, screen_preset_id, order_id, desc, value1, value2, value3, value4)
+                SELECT ?, id, ?, ?, ?, ?, ?, ? FROM terminal_screen_preset WHERE command=?
+            """, (terminal_id, order, desc, *values, command))
+            if result.rowcount != 1:
+                raise ValueError(f"프리셋이 없습니다. {command}")

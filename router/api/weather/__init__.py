@@ -1,66 +1,40 @@
-from flask import Blueprint, g, request
+from flask import Blueprint, request
 from middleware.auth import terminal_auth_token_required
-from modules.extensions import csrf
-import modules.utils as utils
-from dotenv import load_dotenv
-import requests
-import os
-load_dotenv()
+from modules import weather as kma
+from modules.BusAPI import station_info
+from modules.utils import ResultDTO
 
 bp = Blueprint('weather', __name__, url_prefix='/weather')
 
-csrf.exempt(bp)
 
-@bp.route('', methods=['GET'])
+@bp.get('')
 def index():
-    return utils.ResultDTO(200, "Weather API Endpoint").to_response()
+    return ResultDTO(200, 'Weather API Endpoint').to_response()
 
-@bp.route('/weather', methods=['GET'])
+
+@bp.get('/weather')
 @terminal_auth_token_required
 def weather():
-    lat = request.args.get('y')
-    lon = request.args.get('x')
-    if not lat or not lon:
-        return utils.ResultDTO(400, "Required parameters are missing").to_response()
-    
-    data = {
-        "lat": lat,
-        "lon": lon,
-        "mode": "json",
-        "units": "metric",
-        "lang": "kr",
-        "appid": os.environ['OPENWEATHERMAP_APPID'],
-    }
-    try:
-        result = requests.get("https://api.openweathermap.org/data/2.5/weather", params=data)
-        result = result.json()
-    except Exception as e:
-        return utils.ResultDTO(500, f"Internal Server Error: {e}").to_response()
+    station_id = request.args.get('stationId')
+    if station_id:
+        if not station_id.isdecimal():
+            return ResultDTO(400, '정류소 ID를 확인하세요.').to_response()
+        station = station_info(station_id)
+        try:
+            lon, lat = float(station['x']), float(station['y'])
+        except (KeyError, ValueError, TypeError):
+            return ResultDTO(502, '정류소 좌표가 없습니다.').to_response()
+    else:
+        lon, lat = request.args.get('x', type=float), request.args.get('y', type=float)
+        if lon is None or lat is None:
+            return ResultDTO(400, 'stationId 또는 경도(x), 위도(y)가 필요합니다.').to_response()
+    result = kma.weather(lon, lat)
+    if station_id:
+        result['stationName'] = station.get('stationName')
+    return ResultDTO(200, 'OK', result).to_response()
 
-    return utils.ResultDTO(200, "OK", data=result).to_response()
 
-@bp.route('/airpollution', methods=['GET'])
+@bp.get('/airpollution')
 @terminal_auth_token_required
 def airpollution():
-    lat = request.args.get('y')
-    lon = request.args.get('x')
-    if not lat or not lon:
-        return utils.ResultDTO(400, "Required parameters are missing").to_response()
-
-    data = {
-        "lat": lat,
-        "lon": lon,
-        "appid": os.environ['OPENWEATHERMAP_APPID'],
-    }
-    try:
-        result = requests.get("https://api.openweathermap.org/data/2.5/air_pollution", params=data)
-        result = result.json()
-    except Exception as e:
-        return utils.ResultDTO(500, f"Internal Server Error: {e}").to_response()
-
-    try:
-        weather_info = result['list'][0]['components']
-    except:
-        return utils.ResultDTO(502, "Invalid API Response").to_response()
-
-    return utils.ResultDTO(200, "OK", data=weather_info).to_response()
+    return ResultDTO(200, 'OK', kma.air(request.args.get('stationName', '').strip())).to_response()

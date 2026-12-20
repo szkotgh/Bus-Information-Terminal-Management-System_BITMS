@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="container">
+    <h3>관리자 계정</h3>
+    <p class="text-muted">발급한 계정도 최고관리자와 동일하게 모든 메뉴를 사용하고 새 계정을 발급할 수 있습니다.</p>
+    <div class="row g-4">
+        <section class="col-lg-7">
+            <table class="table">
+                <thead><tr><th>아이디</th><th>구분</th><th>등록 일시</th></tr></thead>
+                <tbody>
+                {% for account in accounts %}
+                    <tr><td>{{ account.username }}</td><td>{{ '최고관리자' if account.is_owner else '관리자' }}</td><td>{{ account.created_at }}</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </section>
+        <section class="col-lg-5">
+            <h5>새 계정 발급</h5>
+            {% set creating = true %}
+            {% set action = '계정 발급' %}
+            {% include 'components/account_form.html' %}
+        </section>
+    </div>
+</main>
+{% endblock %}

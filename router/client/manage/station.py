@@ -16,7 +16,6 @@ def index():
 @login_required
 def create():
     station_id = request.json.get('station_id')
-    print(station_id)
     station_name = request.json.get('station_name')
     mobile_no = request.json.get('mobile_no')
     region_name = request.json.get('region_name')
@@ -65,8 +64,4 @@ def search_bus_station():
     if not keyword:
         return utils.ResultDTO(400, '누락된 값을 확인하십시오.').to_response()
 
-    api_result = BusAPI.search_bus_station(keyword)
-    if not api_result.success:
-        return utils.ResultDTO(400, f"조회에 실패했습니다: {api_result.message}").to_response()
-
-    return utils.ResultDTO(200, api_result.message, api_result.data).to_response()
+    return utils.ResultDTO(200, "OK", BusAPI.search_bus_station(keyword.strip())).to_response()

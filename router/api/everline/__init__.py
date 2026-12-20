@@ -1,55 +1,37 @@
-from datetime import timedelta
 import os
-from flask import Blueprint, g, request
-from middleware.auth import terminal_auth_token_required
-from modules.extensions import csrf
-import modules.utils as utils
-import requests
+import re
 
-from router.client.manage import everline
+from flask import Blueprint, request
+from middleware.auth import terminal_auth_token_required
+from modules.providers import fetch, ProviderError
+from modules.utils import ResultDTO
 
 bp = Blueprint('everline', __name__, url_prefix='/everline')
 
-csrf.exempt(bp)
 
-@bp.route('/train', methods=['GET'])
+def relay(resource, **params):
+    base = os.getenv('EVERLINE_API_SERVER', '').strip().rstrip('/')
+    if not base:
+        raise ProviderError("에버라인 서버 주소가 설정되지 않았습니다.", 503)
+    payload = fetch(f"{base}/api/{resource}", params)
+    data = payload.get("data")
+    if payload.get("code") != 200 or not isinstance(data, dict):
+        raise ProviderError("에버라인 응답을 확인하세요.")
+    if resource == "train" and not isinstance(data.get("train_list"), list):
+        raise ProviderError("열차 목록을 확인하세요.")
+    return ResultDTO(200, 'OK', data).to_response()
+
+
+@bp.get('/train')
 @terminal_auth_token_required
 def train():
-    print("A")
-    try:
-        res = requests.get(f"{os.environ['EVERLINE_API_SERVER']}/api/train")
-        res.raise_for_status()
-        
-        res_json = res.json()
-        
-        api_message = res_json.get('message')
-        api_data = res_json.get('data')
-        
-        if api_data is None:
-            raise Exception("Data Not Found")
-        
-        return utils.ResultDTO(200, api_message, api_data, True).to_response()
-        
-    except Exception as e:
-        return utils.ResultDTO(500, str(f"EVERLINE_API_SERVER_ERROR: {e}"), success=False).to_response()
+    return relay('train')
 
-@bp.route('/station', methods=['GET'])
+
+@bp.get('/station')
 @terminal_auth_token_required
 def station():
-    print("A")
-    try:
-        res = requests.get(f"{os.environ['EVERLINE_API_SERVER']}/api/station")
-        res.raise_for_status()
-        
-        res_json = res.json()
-        
-        api_message = res_json.get('message')
-        api_data = res_json.get('data')
-        
-        if api_data is None:
-            raise Exception("Data Not Found")
-        
-        return utils.ResultDTO(200, api_message, api_data, True).to_response()
-        
-    except Exception as e:
-        return utils.ResultDTO(500, str(f"EVERLINE_API_SERVER_ERROR: {e}"), success=False).to_response()
+    code = request.args.get('code', '').strip().upper()
+    if not re.fullmatch(r'Y1(?:1[0-9]|2[0-4])', code):
+        return ResultDTO(400, '역 코드(Y110~Y124)를 확인하세요.').to_response()
+    return relay('station', code=code)

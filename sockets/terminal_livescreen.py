@@ -22,13 +22,8 @@ def handle_socket_connect():
         sid_to_terminal[request.sid] = terminal
 
 @socketio.on('disconnect', namespace='/terminal/livescreen')
-@socket_token_or_login_required
-def handle_socket_disconnect():
-    if request.sid in sid_to_terminal:
-        try:
-            del sid_to_terminal[request.sid]
-        except Exception:
-            pass
+def handle_socket_disconnect(reason=None):
+    sid_to_terminal.pop(request.sid, None)
 
 
 @socketio.on('join_terminal', namespace='/terminal/livescreen')

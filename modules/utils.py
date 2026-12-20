@@ -95,12 +95,12 @@ class RegexResultDTO():
         self.success = success
         self.detail = detail
 
-def is_valid_password(password: str) -> bool:
+def is_valid_password(password: str) -> RegexResultDTO:
     if len(password) < 8:
         return RegexResultDTO(success=False, detail="8자리 이상이어야 합니다.")
     if re.search(r'\s', password):
         return RegexResultDTO(success=False, detail="공백은 허용하지 않습니다.")
-    if not re.match(r'^[a-zA-Z0-9!@#$%^&*()_+\-=\[\]{};:\'",.<>/?]+$', password):
+    if not password.isascii() or not password.isprintable():
         return RegexResultDTO(success=False, detail="영숫자, 기호만 사용 가능합니다.")
     return RegexResultDTO(success=True, detail="비밀번호가 유효합니다.")
 

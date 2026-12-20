@@ -1,74 +1,57 @@
-from flask import Blueprint, g, request
-from modules import BusAPI
-import modules.utils as utils
+from flask import Blueprint, request
 from middleware.auth import terminal_auth_token_required
-from modules.extensions import csrf
+from modules import BusAPI
+from modules.providers import ProviderError
+from modules.utils import ResultDTO
 
 bp = Blueprint('bus', __name__, url_prefix='/bus')
 
-csrf.exempt(bp)
 
-@bp.route('', methods=['GET'])
+def required(field):
+    value = request.args.get(field, '').strip()
+    if not value or (field != 'keyword' and not value.isdecimal()):
+        raise ProviderError(f'{field} 값을 확인하세요.', 400)
+    return value
+
+
+@bp.get('')
 def index():
-    return utils.ResultDTO(200, "Bus API Endpoint").to_response()
+    return ResultDTO(200, 'Bus API Endpoint').to_response()
 
-@bp.route('/getBusStation', methods=['GET'])
+
+@bp.get('/getBusStation')
 @terminal_auth_token_required
 def get_bus_station():
-    keyword = request.args.get('keyword', '')
-    if not keyword:
-        return utils.ResultDTO(400, '누락된 값을 확인하십시오.').to_response()
+    if 'stationId' in request.args:
+        data = [BusAPI.station_info(required('stationId'))]
+    else:
+        data = BusAPI.search_bus_station(required('keyword'))
+    return ResultDTO(200, 'OK', data).to_response()
 
-    api_result = BusAPI.search_bus_station(keyword)
-    if not api_result.success:
-        return utils.ResultDTO(400, api_result.message).to_response()
 
-    return utils.ResultDTO(200, '조회 성공했습니다.', api_result.data).to_response()
-
-@bp.route('/getBusStationRoute', methods=['GET'])
+@bp.get('/getBusStationRoute')
 @terminal_auth_token_required
 def get_bus_station_route():
-    station_id = request.args.get('stationId', '')
-    if not station_id:
-        return utils.ResultDTO(400, '누락된 값을 확인하십시오.').to_response()
+    return ResultDTO(200, 'OK', BusAPI.get_station_bus_route_list(required('stationId'))).to_response()
 
-    api_result = BusAPI.get_station_bus_route_list(station_id)
-    if not api_result.success:
-        return utils.ResultDTO(400, api_result.message).to_response()
 
-    return utils.ResultDTO(200, '조회 성공했습니다.', api_result.data).to_response()
-
-@bp.route('/getBusRouteStation', methods=['GET'])
+@bp.get('/getBusRouteStation')
 @terminal_auth_token_required
 def get_bus_route_station():
-    routeId = request.args.get('routeId', '')
-    stationSeq = request.args.get('stationSeq', type=int, default=None)
-    if not routeId:
-        return utils.ResultDTO(400, '누락된 값을 확인하십시오.').to_response()
-    if stationSeq != None and stationSeq <= 0:
-        return utils.ResultDTO(400, '유효하지 않은 값을 확인하십시오.').to_response()
+    route = required('routeId')
+    seq = request.args.get('stationSeq', type=int)
+    if 'stationSeq' in request.args and (seq is None or seq < 1):
+        return ResultDTO(400, '정류장 순번을 확인하세요.').to_response()
+    stations = BusAPI.get_bus_route_station_list(route)
+    if seq is None:
+        return ResultDTO(200, 'OK', stations).to_response()
+    for station in stations:
+        if str(station.get('stationSeq')) == str(seq):
+            return ResultDTO(200, 'OK', station).to_response()
+    return ResultDTO(400, '정류장 순번을 확인하세요.').to_response()
 
-    api_result = BusAPI.get_bus_route_station_list(routeId)
-    if not api_result.success:
-        return utils.ResultDTO(400, api_result.message).to_response()
 
-    if not stationSeq == None:
-        if stationSeq > len(api_result.data):
-            return utils.ResultDTO(400, '유효하지 않은 값을 확인하십시오.').to_response()
-        stationSeqData = api_result.data[stationSeq-1]
-        return utils.ResultDTO(200, '조회 성공했습니다.', stationSeqData).to_response()
-
-    return utils.ResultDTO(200, '조회 성공했습니다.', api_result.data).to_response()
-
-@bp.route('/busArrivalList', methods=['GET'])
+@bp.get('/busArrivalList')
 @terminal_auth_token_required
 def bus_arrival_list():
-    stationId = request.args.get('stationId', '')
-    if not stationId:
-        return utils.ResultDTO(400, '누락된 값을 확인하십시오.').to_response()
-
-    api_result = BusAPI.get_bus_arrival_station(stationId)
-    if not api_result.success:
-        return utils.ResultDTO(400, api_result.message).to_response()
-
-    return utils.ResultDTO(200, '조회 성공했습니다.', api_result.data).to_response()
+    return ResultDTO(200, 'OK', BusAPI.get_bus_arrival_station(required('stationId'))).to_response()

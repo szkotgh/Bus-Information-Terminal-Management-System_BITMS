@@ -15,6 +15,7 @@
         <thead>
             <tr>
                 <th scope="col">id</th>
+                <th scope="col">아이디</th>
                 <th scope="col">IP</th>
                 <th scope="col">User Agent</th>
                 <th scope="col">Status</th>
@@ -27,6 +28,7 @@
                     {% if session.status == 'active' %}
                         <tr>
                             <th scope="row" onclick="sessionDetailModalShow({{ session.id }})" style="cursor: pointer;">{{ session.id }}</th>
+                            <td>{{ session.username or "-" }}</td>
                             <td onclick="sessionDetailModalShow({{ session.id }})" style="cursor: pointer;">{{ session.ip }}</td>
                             <td onclick="sessionDetailModalShow({{ session.id }})" style="cursor: pointer;"><span class="d-inline-block text-truncate" style="max-width: 300px;">{{ session.user_agent }}</span></td>
                             <td onclick="deactivateSession({{ session.id }})" style="cursor: pointer;">
@@ -46,7 +48,7 @@
                 {% endfor %}
             {% else %}
                 <tr>
-                    <td colspan="5" class="text-center">로그인 기록이 없습니다.</td>
+                    <td colspan="6" class="text-center">로그인 기록이 없습니다.</td>
                 </tr>
             {% endif %}
         </tbody>
@@ -67,6 +69,7 @@
                                 {% if session.status != 'active' %}
                                     <tr>
                                         <th scope="row" onclick="sessionDetailModalShow({{ session.id }})" style="cursor: pointer;">{{ session.id }}</th>
+                                        <td>{{ session.username or "-" }}</td>
                                         <td onclick="sessionDetailModalShow({{ session.id }})" style="cursor: pointer;">{{ session.ip }}</td>
                                         <td onclick="sessionDetailModalShow({{ session.id }})" style="cursor: pointer;"><span class="d-inline-block text-truncate" style="max-width: 300px;">{{ session.user_agent }}</span></td>
                                         <td onclick="deactivateSession({{ session.id }})" style="cursor: pointer;">
@@ -86,7 +89,7 @@
                             {% endfor %}
                         {% else %}
                             <tr>
-                                <td colspan="5" class="text-center">비활성화된 세션이 없습니다.</td>
+                                <td colspan="6" class="text-center">비활성화된 세션이 없습니다.</td>
                             </tr>
                         {% endif %}
                     </tbody>
