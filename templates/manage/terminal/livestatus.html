@@ -185,7 +185,10 @@
                 const serviceDiv = document.createElement('div');
                 serviceDiv.className = 'mb-2 p-2 border rounded';
                 
-                const serviceName = service.service_name || '-';
+                const serviceName = {
+                    'bitp.service': 'BITP',
+                    'bitp_daemon.service': 'BITP Daemon',
+                }[service.service_name] || service.service_name || '-';
                 const serviceEnabled = service.service_enabled !== null && service.service_enabled !== undefined ? 
                     (service.service_enabled === 'enabled' ? '활성화' : '비활성화') : '비활성화';
                 const serviceActive = service.service_active !== null && service.service_active !== undefined ? 
@@ -299,7 +302,7 @@
         // audio info
         document.getElementById('audio-status').textContent = audioInfo.status || '-';
         document.getElementById('audio-current').textContent = audioInfo.current || '-';
-        document.getElementById('audio-volume').textContent = audioInfo.volume || '-';
+        document.getElementById('audio-volume').textContent = audioInfo.volume ?? '-';
 
         internetTestButton.disabled = networkInfo.connection_type ? false : true;
         audioVolumeButton.disabled = audioInfo.status ? false : true;
@@ -332,7 +335,6 @@
     
     socket.on('device_status', (status) => {
         tds += status.length;
-        console.log(status);
         updateDeviceStatus(JSON.parse(status));
         lastUpdatedAt = new Date();
         statusCount++;

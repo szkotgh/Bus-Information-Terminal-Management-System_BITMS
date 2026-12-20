@@ -10,8 +10,8 @@
         </div>
     </div>
     {% if terminal_list.success %}
-        <select class="form-select" aria-label="Default select example" onchange="changeTerminal(this.value)">
-            <option value="" selected disabled>Select Terminal</option>
+        <select class="form-select" id="terminal-select" aria-label="열람할 단말기">
+            <option value="" selected>단말기 선택</option>
             {% for terminal in terminal_list.data %}
                 <option value="{{ terminal.id }}" {% if terminal.status != 'active' %}disabled{% endif %}>{{ terminal.name }}{% if terminal.status != 'active' %}&#40;사용불가&#41;{% endif %}</option>
             {% endfor %}
@@ -41,91 +41,80 @@
 <script type="text/javascript" src="{{ url_for('static', filename='assets/socket.io.min.js') }}"></script>
 <script type="text/javascript" src="{{ url_for('static', filename='assets/filesize.min.js') }}"></script>
 <script>
-    let selectedTerminalId = '';
-    let fpsCount = 0;
-    let bpsCount = 0;
-    let totalDataSize = 0;
-    let firstFrameTime = '없음';
-    let lastUpdatedAt = '없음';
-    const screen = document.getElementById('live-screen');
+    const selector = document.getElementById('terminal-select');
+    const screenImage = document.getElementById('live-screen');
     const statusLabel = document.getElementById('status-label');
     const fpsLabel = document.getElementById('fps-label');
-    const totalDataSizeLabel = document.getElementById('total-data-size-label');
-    const firstFrameTimeLabel = document.getElementById('first-frame-time-label');
-    const lastUpdatedAtLabel = document.getElementById('last-updated-at-label');
     const bpsLabel = document.getElementById('bps-label');
+    const totalLabel = document.getElementById('total-data-size-label');
+    const firstLabel = document.getElementById('first-frame-time-label');
+    const lastLabel = document.getElementById('last-updated-at-label');
+    let socket;
+    let frames = 0;
+    let bytes = 0;
+    let total = 0;
+    let sampleStart = performance.now();
 
-    const socket = io('/terminal/livescreen');
+    function sample() {
+        const now = performance.now();
+        const seconds = (now - sampleStart) / 1000 || 1;
+        fpsLabel.textContent = Math.round(frames / seconds);
+        bpsLabel.textContent = filesize(Math.round(bytes / seconds)) + '/s';
+        totalLabel.textContent = filesize(total);
+        frames = bytes = 0;
+        sampleStart = now;
+    }
+    setInterval(sample, 1000);
 
-    function setStatusLabelText(status) {
+    function clearScreen(status) {
         statusLabel.textContent = status;
+        screenImage.removeAttribute('src');
+        screenImage.alt = selector?.value ? '표시할 화면이 없습니다.' : '화면을 볼 단말기를 선택하십시오.';
+        firstLabel.textContent = lastLabel.textContent = '없음';
+        frames = bytes = total = 0;
+        sample();
     }
 
-    function refreshTerminalLiveScreenInfo() {
-        fpsLabel.textContent = fpsCount;
-        bpsLabel.textContent = filesize(fpsCount !== 0 ? bpsCount/fpsCount : 0);
-        totalDataSizeLabel.textContent = filesize(totalDataSize);
-        lastUpdatedAtLabel.textContent = lastUpdatedAt.toLocaleString();
-        
-        firstFrameTimeLabel.textContent = firstFrameTime.toLocaleString();
-        if (lastUpdatedAt && new Date() - lastUpdatedAt < 1000) {
-            lastUpdatedAtLabel.textContent = lastUpdatedAtLabel.textContent + ' (방금전)';
+    function stopViewing() {
+        if (socket) {
+            socket.removeAllListeners();
+            socket.disconnect();
+            socket = null;
         }
-        if (lastUpdatedAt && new Date() - lastUpdatedAt > 10000) {
-            lastUpdatedAtLabel.textContent = lastUpdatedAtLabel.textContent + ' (연결 끊김)';
-        }
+        clearScreen('연결 안됨');
     }
-    
-    setInterval(() => {
-        refreshTerminalLiveScreenInfo();
-        fpsCount = 0;
-        bpsCount = 0;
-    }, 1000);
 
-    setInterval(() => {
-        if (lastUpdatedAt && new Date() - lastUpdatedAt > 5000) {
-            screen.removeAttribute('src');
-        }
-    }, 1000);
-    
-    socket.on('livescreen', (base64Data) => {
-        screen.src = `data:image/webp;base64,${base64Data}`;
+    function startViewing() {
+        if (socket || document.hidden || !selector?.value) return;
+        clearScreen('연결 중');
+        socket = io('/terminal/livescreen');
+        socket.on('connect', () => socket.emit('join_terminal', selector.value));
+        socket.on('connect_error', () => clearScreen('연결 실패'));
+        socket.on('disconnect', () => clearScreen('연결 끊김'));
+        socket.on('stream_online', online => {
+            if (online) statusLabel.textContent = '단말기 연결됨';
+            else clearScreen('단말기 연결 대기 중');
+        });
+        socket.on('livescreen', data => {
+            screenImage.src = 'data:image/webp;base64,' + data;
+            const time = new Date().toLocaleString();
+            if (!total) firstLabel.textContent = time;
+            lastLabel.textContent = time;
+            frames++;
+            const size = Math.floor(data.replace(/=+$/, '').length * 3 / 4);
+            bytes += size;
+            total += size;
+        });
+    }
 
-        lastUpdatedAt = new Date();
-        fpsCount++;
-        bpsCount += base64Data.length;
-        totalDataSize += base64Data.length;
+    selector?.addEventListener('change', () => {
+        stopViewing();
+        startViewing();
     });
-
-
-    setStatusLabelText('connecting');
-    socket.on('connect', () => {
-        setStatusLabelText('connected');
-        if (selectedTerminalId) socket.emit('join_terminal', selectedTerminalId);
-    });
-    socket.on('info', () => setStatusLabelText('단말기 연결됨'));
-    socket.on('error', () => setStatusLabelText('단말기 연결 실패'));
-    socket.on('disconnect', () => setStatusLabelText('disconnected'));
-    socket.on('connect_error', () => setStatusLabelText('error'));
-    if (socket.io && socket.io.on) {
-        socket.io.on('reconnect_attempt', () => setStatusLabelText('connecting'));
-        socket.io.on('reconnect_error', () => setStatusLabelText('error'));
-        socket.io.on('reconnect_failed', () => setStatusLabelText('error'));
-    }
-
-    function changeTerminal(terminalId) {
-        setTimeout(() => {
-            fpsCount = 0;
-            bpsCount = 0;
-            firstFrameTime = new Date();
-            lastUpdatedAt = '없음';
-            refreshTerminalLiveScreenInfo();
-            screen.alt = '표시할 화면이 없습니다.';
-            screen.removeAttribute('src');
-        }, 100);
-
-        selectedTerminalId = terminalId;
-        if (socket.connected) socket.emit('join_terminal', selectedTerminalId);
-    }
+    document.addEventListener('visibilitychange', () => document.hidden ? stopViewing() : startViewing());
+    window.addEventListener('pagehide', stopViewing);
+    window.addEventListener('pageshow', startViewing);
+    clearScreen('연결 안됨');
+    startViewing();
 </script>
 {% endblock scripts %}

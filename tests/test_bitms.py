@@ -1,5 +1,6 @@
 """Run with python -m unittest discover -s tests. Uses a disposable database."""
 import base64
+import json
 import os
 from pathlib import Path
 import re
@@ -12,7 +13,8 @@ import bcrypt
 _temp = tempfile.TemporaryDirectory()
 os.environ["BITMS_DB"] = str(Path(_temp.name) / "test.db")
 
-from app import app
+from app import app, socketio
+from sockets.terminal_livescreen import NS, latest
 import db
 from db.domain import account, screen_show, terminal
 from modules import providers, BusAPI, weather, speech
@@ -33,6 +35,78 @@ class BitmsTests(unittest.TestCase):
     def register(self, username='owner', path='/client/setup', client=None, **extra):
         return self.submit(path, dict(username=username, password='Test-Only!2026',
                                       confirm_password='Test-Only!2026', **extra), client)
+
+    def socket_client(self, namespace, token=None, role=None):
+        if not socketio.server:
+            socketio.init_app(app, async_mode='threading')
+        headers = {'Cf-Connecting-Ip': '127.0.0.1', 'User-Agent': self.client.environ_base['HTTP_USER_AGENT']}
+        if token:
+            headers['Authorization'] = 'Bearer ' + token
+        client = socketio.test_client(app, namespace=namespace, headers=headers,
+                                      auth={'role': role} if role else None,
+                                      flask_test_client=None if token else self.client)
+        self.assertTrue(client.is_connected(namespace))
+        self.addCleanup(lambda: client.is_connected(namespace) and client.disconnect(namespace=namespace))
+        return client
+
+    def test_preview_demand_and_static_frame(self):
+        self.register()
+        terminal.create_terminal('BIT1', 'one')
+        terminal.create_terminal('BIT2', 'two')
+        a = self.socket_client(NS, 'one', 'display')
+        b = self.socket_client(NS, 'two', 'display')
+        first = self.socket_client(NS)
+        second = self.socket_client(NS)
+
+        def messages(client):
+            return [(e['name'], e['args'][0]) for e in client.get_received(NS)]
+
+        a.emit('frame', {'screen': '0001'}, namespace=NS)
+        self.assertFalse(latest)
+        self.assertEqual(messages(a), [])
+        first.emit('join_terminal', '1', namespace=NS)
+        self.assertEqual(messages(a), [('preview', True)])
+        self.assertEqual(messages(b), [])
+        a.emit('frame', {'screen': '0001'}, namespace=NS)
+        expected = [('stream_online', True), ('livescreen', 'AAE=')]
+        self.assertEqual(messages(first), expected)
+        self.assertEqual(messages(second), [])
+        second.emit('join_terminal', '1', namespace=NS)
+        self.assertEqual(messages(second), expected)
+        first.emit('join_terminal', 2, namespace=NS)
+        self.assertEqual(messages(a), [])
+        self.assertEqual(messages(b), [('preview', True)])
+        second.disconnect(namespace=NS)
+        self.assertEqual(messages(a), [('preview', False)])
+        self.assertFalse(latest)
+        messages(first)
+        b.disconnect(namespace=NS)
+        self.assertEqual(messages(first), [('stream_online', False)])
+        b = self.socket_client(NS, 'two', 'display')
+        self.assertEqual(messages(b), [('preview', True)])
+        self.assertEqual(messages(first), [('stream_online', True)])
+        first.emit('leave_terminal', 2, namespace=NS)
+        self.assertEqual(messages(b), [('preview', False)])
+
+    def test_status_and_command_belong_to_daemon(self):
+        self.register()
+        terminal.create_terminal('BIT1', 'one')
+        ns = '/terminal'
+        display = self.socket_client(ns, 'one', 'display')
+        daemon = self.socket_client(ns, 'one')
+        admin = self.socket_client(ns)
+        admin.emit('join_terminal', '1', namespace=ns)
+        admin.get_received(ns)
+        status = json.dumps(dict(hardware_info={}, service_info=[], network_info={}, audio_info={}))
+        display.emit('status', status, namespace=ns)
+        daemon.emit('status', '{"service_info":[]}', namespace=ns)
+        self.assertFalse(admin.get_received(ns))
+        daemon.emit('status', status, namespace=ns)
+        self.assertEqual([(e['name'], e['args']) for e in admin.get_received(ns)], [('device_status', [status])])
+        admin.emit('command', {'command': 'test', 'terminal_id': 1}, namespace=ns)
+        socketio.emit('reload_screens', {'revision': 1}, to='device:1', namespace=ns)
+        self.assertEqual([e['name'] for e in daemon.get_received(ns)], ['command'])
+        self.assertEqual([e['name'] for e in display.get_received(ns)], ['reload_screens'])
 
     def test_accounts(self):
         self.assertEqual(self.client.get('/', follow_redirects=True).request.path, '/client/setup')

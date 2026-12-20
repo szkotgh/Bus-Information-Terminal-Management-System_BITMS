@@ -1,94 +1,108 @@
-from flask import request, g
-from flask_socketio import emit, join_room, leave_room, rooms
-from modules.extensions import socketio
-from middleware.auth import login_required, socket_token_required, socket_token_or_login_required
-import binascii
 import base64
+import binascii
+from threading import RLock
+
+from flask import g, request
+from flask_socketio import emit, join_room, leave_room
+
+from middleware.auth import login_required, socket_token_or_login_required, socket_token_required
+from modules.extensions import socketio
 
 
-sid_to_terminal = {}
+NS = '/terminal/livescreen'
+# Socket.IO runs in one threaded worker. Serialize room transitions with the
+# cached frame so a second viewer never misses an otherwise static image.
+lock = RLock()
+viewers = {}     # authenticated browser sid -> selected terminal or None
+displays = {}    # authenticated display sid -> terminal
+latest = {}      # terminal -> last WebP, only while being viewed
 
 
-def _room_name(terminal_id: int) -> str:
-    return f"terminal:{terminal_id}"
-
-
-@socketio.on('connect', namespace='/terminal/livescreen')
+@socketio.on('connect', namespace=NS)
 @socket_token_or_login_required
-def handle_socket_connect():
-    terminal = g.get('terminal')
-    
-    if terminal:
-        sid_to_terminal[request.sid] = terminal
+def handle_socket_connect(auth=None):
+    with lock:
+        if not g.get('terminal'):
+            viewers[request.sid] = None
+            return
+        tid = g.terminal['id']
+        displays[request.sid] = tid
+        join_room(f'display:{tid}')
+        if tid in viewers.values():
+            emit('preview', True)
+            emit('stream_online', True, to=f'terminal:{tid}')
 
-@socketio.on('disconnect', namespace='/terminal/livescreen')
+
+def _leave(sid):
+    tid = viewers[sid]
+    if tid is None:
+        return
+    viewers[sid] = None
+    leave_room(f'terminal:{tid}', sid=sid)
+    if tid not in viewers.values():
+        latest.pop(tid, None)
+        emit('preview', False, to=f'display:{tid}')
+
+
+@socketio.on('disconnect', namespace=NS)
 def handle_socket_disconnect(reason=None):
-    sid_to_terminal.pop(request.sid, None)
+    with lock:
+        sid = request.sid
+        if sid in viewers:
+            _leave(sid)
+            del viewers[sid]
+        tid = displays.pop(sid, None)
+        if tid is not None and tid not in displays.values():
+            latest.pop(tid, None)
+            emit('stream_online', False, to=f'terminal:{tid}')
 
 
-@socketio.on('join_terminal', namespace='/terminal/livescreen')
+@socketio.on('join_terminal', namespace=NS)
 @login_required
 def handle_join_terminal(terminal_id):
-    sid = request.sid
     try:
-        terminal_id_int = int(terminal_id)
-    except Exception:
-        emit('error', {'message': 'invalid terminal id'}, room=sid)
+        tid = int(terminal_id)
+    except (ValueError, TypeError):
+        emit('error', {'message': 'invalid terminal id'})
         return
 
-    try:
-        current_rooms = rooms(sid)
-        for r in current_rooms:
-            if isinstance(r, str) and r.startswith('terminal:'):
-                leave_room(r, sid=sid)
-    except Exception:
-        pass
-    join_room(_room_name(terminal_id_int), sid=sid)
-    emit('info', {'message': f'joined {_room_name(terminal_id_int)}'}, room=sid)
+    with lock:
+        sid = request.sid
+        if sid not in viewers or viewers[sid] == tid:
+            return
+        _leave(sid)
+        first = tid not in viewers.values()
+        viewers[sid] = tid
+        join_room(f'terminal:{tid}')
+        emit('stream_online', tid in displays.values())
+        if first:
+            emit('preview', True, to=f'display:{tid}')
+        elif tid in latest:
+            emit('livescreen', latest[tid])
 
 
-@socketio.on('leave_terminal', namespace='/terminal/livescreen')
+@socketio.on('leave_terminal', namespace=NS)
 @login_required
 def handle_leave_terminal(terminal_id=None):
-    sid = request.sid
-    try:
-        target_room = _room_name(int(terminal_id)) if terminal_id is not None else None
-    except Exception:
-        target_room = None
-
-    try:
-        current_rooms = rooms(sid)
-        for r in current_rooms:
-            if isinstance(r, str) and r.startswith('terminal:'):
-                if target_room is None or r == target_room:
-                    leave_room(r, sid=sid)
-    except Exception:
-        pass
-    emit('info', {'message': 'left terminal rooms'}, room=sid)
+    with lock:
+        sid = request.sid
+        if sid in viewers and (terminal_id is None or str(viewers[sid]) == str(terminal_id)):
+            _leave(sid)
 
 
-@socketio.on('frame', namespace='/terminal/livescreen')
-@socket_token_or_login_required
+@socketio.on('frame', namespace=NS)
+@socket_token_required
 def handle_frame(data):
-    sid = request.sid
-    terminal = sid_to_terminal.get(sid) or g.get('terminal')
-    if not terminal:
-        emit('error', {'message': 'terminal unauthorized'}, room=sid)
-        return
-
-    screen_hex = data.get('screen')
-    if not screen_hex or not isinstance(screen_hex, str):
-        emit('error', {'message': 'invalid screen payload'}, room=sid)
-        return
-
-    try:
-        webp_bytes = binascii.unhexlify(screen_hex.strip())
-    except (binascii.Error, ValueError):
-        emit('error', {'message': 'invalid hex format'}, room=sid)
-        return
-
-    base64_data = base64.b64encode(webp_bytes).decode('ascii')
-    room = _room_name(int(terminal['id']))
-    socketio.emit('livescreen', base64_data, room=room, namespace='/terminal/livescreen')
-
-
+    with lock:
+        tid = displays.get(request.sid)
+        if tid != g.terminal['id'] or tid not in viewers.values():
+            return
+        screen = data.get('screen') if isinstance(data, dict) else None
+        if not screen or not isinstance(screen, str):
+            return
+        try:
+            image = base64.b64encode(binascii.unhexlify(screen)).decode('ascii')
+        except (binascii.Error, ValueError):
+            return
+        latest[tid] = image
+        emit('livescreen', image, to=f'terminal:{tid}')
