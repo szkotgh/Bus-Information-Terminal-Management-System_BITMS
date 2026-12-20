@@ -173,16 +173,3 @@ def move_item(conn, playlist_id, item_id, direction):
     if 0 <= target < len(ids):
         ids[pos], ids[target] = ids[target], ids[pos]
         conn.executemany("UPDATE playlist_item SET order_id=? WHERE id=?", enumerate(ids, 1))
-
-
-def add_sample(conn, playlist_id):
-    if conn.execute("SELECT 1 FROM playlist_item WHERE playlist_id=?", (playlist_id,)).fetchone():
-        raise ValueError("화면이 없는 프리셋에만 샘플을 추가할 수 있습니다.")
-    screens = [
-        ("bus_station_arrival", "고진역입구 버스정보", "228000319", "무수막 방면", "3", "5"),
-        ("bus_station_weather", "고진역입구 날씨정보", "228000319", "", "", "7"),
-        ("everline", "중앙시장-고진-보평", "Y120", "Y121", "Y122", "10"),
-        ("text", "테스트텍스트 출력", r"fm;co;테스트\n테스트", "", "2", "10"),
-    ]
-    for order, (command, *params) in enumerate(screens, 1):
-        save_item(conn, playlist_id, None, (command, True, order, *params))

@@ -30,6 +30,17 @@ def audio_sample(value):
     return buffer.getvalue()
 
 
+def create_test_screens(conn, pid):
+    rows = [
+        ('bus_station_arrival', '228000319', '무수막 방면', '3'),
+        ('bus_station_weather', '228000319', '', ''),
+        ('everline', 'Y120', 'Y121', 'Y122'),
+        ('text', '안내', '', '2'),
+    ]
+    for order, (command, *values) in enumerate(rows, 1):
+        screen_show.save_item(conn, pid, None, (command, True, order, command, *values, '5'))
+
+
 class BitmsTests(unittest.TestCase):
     def setUp(self):
         os.environ['BITMS_DB'] = str(Path(_temp.name) / (self._testMethodName + '.db'))
@@ -238,13 +249,19 @@ class BitmsTests(unittest.TestCase):
 
         self.assertIn('preset=1', change('create', name='공용')['location'])
         change('create', name='공용', valid=False)
+        empty = self.client.get(path + '?preset=1').text
+        self.assertIn('등록된 화면이 없습니다.', empty)
+        self.assertIn('>화면 추가</button>', empty)
+        self.assertNotIn('샘플 화면', empty)
+        self.assertNotIn('value="sample"', empty)
+        change('sample', valid=False)
+        self.assertEqual(screen_show.management_view(1)['items'], [])
         row = dict(command='text', desc='메시지', value1='안내', value3=2, value4=5, order_id=4, is_active=1)
         change('save', **dict(row, command='custom'), valid=False)
         change('save', **dict(row, command='everline'), valid=False)
         change('save', **row)
         change('save', **dict(row, order_id=1, is_active=0))
         change('save', **dict(row, order_id=1))
-        change('sample', valid=False)
         change('assign', terminal_id=[1,2])
         change('delete', valid=False)
         change('assign', terminal_id=[99], valid=False)
@@ -294,7 +311,7 @@ class BitmsTests(unittest.TestCase):
         with conn:
             pid = screen_show.create(conn, '원본')
             other = screen_show.create(conn, '별도')
-            screen_show.add_sample(conn, pid)
+            create_test_screens(conn, pid)
             screen_show.assign(conn, pid, {1})
             conn.execute("UPDATE playlist_item SET order_id=1 WHERE id=2")
             conn.execute("UPDATE playlist_item SET order_id=10 WHERE id=4")
@@ -352,7 +369,7 @@ class BitmsTests(unittest.TestCase):
         self.addCleanup(conn.close)
         with conn:
             pid = screen_show.create(conn, '공유')
-            screen_show.add_sample(conn, pid)
+            create_test_screens(conn, pid)
             screen_show.assign(conn, pid, {1, 2})
         path = '/client/manage/terminal_showmanage'
         page = self.client.get(path).text
@@ -464,7 +481,7 @@ class BitmsTests(unittest.TestCase):
         self.addCleanup(conn.close)
         with conn:
             pid = screen_show.create(conn, '도착 안내')
-            screen_show.add_sample(conn, pid)
+            create_test_screens(conn, pid)
             screen_show.assign(conn, pid, {1})
         headers = {'Authorization': 'Bearer auth'}
         url = '/api/tts/arrival'

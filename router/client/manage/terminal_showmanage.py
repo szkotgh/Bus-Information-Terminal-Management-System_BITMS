@@ -81,9 +81,6 @@ def change(conn, form, notifications):
             raise ValueError("이 프리셋에 지정된 단말기가 없습니다.")
         notifications.update(screen_show.publish(conn, ids))
         return pid, f"단말기 {len(ids)}대에 화면 갱신을 요청했습니다."
-    if action == 'sample':
-        screen_show.add_sample(conn, pid)
-        return pid, "고진역입구 샘플 화면 4개를 추가했습니다."
     if action == 'save':
         item_id = positive(form['item_id']) if form.get('item_id') else None
         screen_show.save_item(conn, pid, item_id, item_values(form))
