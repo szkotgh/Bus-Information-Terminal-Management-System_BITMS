@@ -35,6 +35,14 @@
     const edit = root.querySelector('#edit');
     const fields = edit?.querySelector('form').elements;
 
+    root.querySelector('#textColors')?.addEventListener('click', event => {
+        const button = event.target.closest('button[data-code]');
+        if (!button) return;
+        const input = fields.message;
+        const start = input.selectionStart;
+        input.setRangeText(button.dataset.code, start, start, 'end');
+        input.focus();
+    });
 
     function setType(row = {}) {
         const command = fields.command.value;

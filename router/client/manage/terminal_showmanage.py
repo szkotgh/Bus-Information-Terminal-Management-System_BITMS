@@ -8,7 +8,7 @@ import db
 from db.domain import screen_show
 from middleware.auth import login_required
 from modules.extensions import socketio
-from modules.screen_types import TYPES
+from modules.screen_types import TEXT_COLORS, TYPES
 
 bp = Blueprint('terminal_showmanage', __name__, url_prefix='/terminal_showmanage')
 
@@ -98,7 +98,7 @@ def change(conn, form, notifications):
 @login_required
 def index():
     return render_template('manage/terminal/manage_screen_show.html', title='화면 관리 · BITMS', types=TYPES,
-                           **screen_show.management_view(request.args.get('preset', type=int)))
+                           text_colors=TEXT_COLORS, **screen_show.management_view(request.args.get('preset', type=int)))
 
 
 @bp.post('')

@@ -171,6 +171,20 @@ class BitmsTests(unittest.TestCase):
         self.assertEqual(len(screen_show.management_view(1)['playlists']), 1)
         self.assertEqual(len(screens()), 2)
 
+    def test_text_color_codes(self):
+        self.register()
+        terminal.create_terminal('BIT', 'test')
+        path = '/client/manage/terminal_showmanage'
+        self.submit(path, dict(action='create', name='색상'))
+        page = self.client.get(path).text
+        self.assertEqual(re.findall(r'data-code="(c[0-9];)"', page), [f'c{i};' for i in range(10)])
+        text = 'c0;빨강c4;청록\n흰색c9;흰색'
+        self.submit(path, dict(action='save', playlist_id=1, command='text', value1=text, order_id=1, is_active=1))
+        self.submit(path, dict(action='assign', playlist_id=1, terminal_id=1))
+        state = self.client.get('/api/terminal/screen_preset?mode=start',
+                                headers={'Authorization':'Bearer test'}).json['data']
+        self.assertEqual(state['screens'][0]['value1'], text)
+
     @patch('router.client.manage.terminal_showmanage.socketio')
     def test_save_and_publish(self, socketio):
         self.register()

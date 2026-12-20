@@ -1,4 +1,9 @@
 """System-defined display commands. Administrators configure only their values."""
+TEXT_COLORS = (
+    ('빨강', '#ff0000'), ('초록', '#00ff00'), ('파랑', '#0000ff'), ('노랑', '#ffff00'), ('청록', '#00ffff'),
+    ('자홍', '#ff00ff'), ('주황', '#ff8000'), ('보라', '#a060ff'), ('분홍', '#ff6699'), ('흰색', '#ffffff'),
+)
+
 TYPES = {
     'bus_station_arrival': ('버스 정류소 도착 정보', '정류소 ID', '정류소 부가설명', '반복 횟수'),
     'bus_station_weather': ('버스 정류소 날씨 정보', '정류소 ID', '', ''),

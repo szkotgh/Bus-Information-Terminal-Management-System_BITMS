@@ -188,6 +188,18 @@
         <div class="mb-2" hidden>
             <label for="message" class="col-form-label">값1 (표시할 문구)</label>
             <textarea name="message" id="message" rows="3" class="form-control" disabled></textarea>
+            <div id="textColors" class="row row-cols-5 g-1 mt-1" role="group" aria-label="글자 색상">
+                {% for name, color in text_colors %}
+                <div class="col">
+                    <button type="button" class="btn btn-sm btn-light border w-100 px-0" data-code="c{{ loop.index0 }};"
+                            title="{{ name }}" aria-label="c{{ loop.index0 }}; {{ name }}">
+                        <span class="d-inline-block border border-secondary-subtle rounded-circle align-middle"
+                              style="width: .9rem; height: .9rem; background-color: {{ color }}"></span>
+                        c{{ loop.index0 }};
+                    </button>
+                </div>
+                {% endfor %}
+            </div>
         </div>
         {% for n in range(1, 4) %}
         <div class="mb-2">
