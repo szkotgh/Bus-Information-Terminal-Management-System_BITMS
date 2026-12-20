@@ -1,11 +1,13 @@
 """Run with python -m unittest discover -s tests. Uses a disposable database."""
 import base64
+import io
 import json
 import os
 from pathlib import Path
 import re
 import tempfile
 import unittest
+import wave
 from unittest.mock import patch
 
 import bcrypt
@@ -18,6 +20,14 @@ from sockets.terminal_livescreen import NS, latest
 import db
 from db.domain import account, screen_show, terminal
 from modules import providers, BusAPI, weather, speech
+
+
+def audio_sample(value):
+    buffer = io.BytesIO()
+    with wave.open(buffer, 'wb') as wav:
+        wav.setparams((1, 2, 24000, 0, 'NONE', 'not compressed'))
+        wav.writeframes(bytes([value, 0]) * 240)
+    return buffer.getvalue()
 
 
 class BitmsTests(unittest.TestCase):
@@ -446,7 +456,7 @@ class BitmsTests(unittest.TestCase):
 
     @patch.dict(os.environ, GOOGLE_TTS_API_KEY='dummy', GOOGLE_TTS_DAILY_CHARS='25000')
     @patch('modules.BusAPI.station_info', return_value={'stationName': '고진역입구'})
-    @patch('modules.speech._synthesize', return_value=b'audio')
+    @patch('modules.speech._synthesize', return_value=audio_sample(1))
     def test_arrival_preset_speech(self, synthesize, station_info):
         terminal.create_terminal('local', 'auth')
         terminal.create_terminal('other', 'other')
@@ -470,10 +480,12 @@ class BitmsTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         station_info.assert_called_once_with('228000319')
         ssml = synthesize.call_args.args[0]['input']['ssml']
-        self.assertEqual(re.sub('<[^>]+>', '', ssml),
-                         '육십육번육십육 다시 사번버스가 잠시 후 고진역입구무수막 방면역에 도착합니다.')
-        self.assertEqual(ssml.count('<break '), 4)
+        self.assertEqual([c.args[0]['input'] for c in synthesize.call_args_list[:2]],
+                         [{'text': '육십육번'}, {'text': '육십육 다시 사번'}])
+        self.assertEqual(re.sub('<[^>]+>', '', ssml), '버스가 잠시 후 고진역입구무수막 방면역에 도착합니다.')
+        self.assertEqual(ssml.count('<break '), 2)
         self.assertEqual(self.client.post(url, json=data, headers=other).status_code, 200)
+        self.assertEqual(synthesize.call_count, 3)
         with conn:
             screen_show.assign(conn, pid, {1})
         self.assertEqual(self.client.post(url, json=data, headers=other).status_code, 404)
@@ -485,6 +497,7 @@ class BitmsTests(unittest.TestCase):
             conn.execute("UPDATE playlist_item SET value2='' WHERE id=1")
         self.assertEqual(self.client.post(url, json=data, headers=headers).status_code, 200)
         self.assertIn('고진역입구역에 도착합니다.', synthesize.call_args.args[0]['input']['ssml'])
+        self.assertEqual(synthesize.call_count, 5)
         with conn:
             conn.execute("UPDATE playlist_item SET is_active=0 WHERE id=1")
         self.assertEqual(self.client.post(url, json=data, headers=headers).status_code, 404)
@@ -502,25 +515,61 @@ class BitmsTests(unittest.TestCase):
         with patch.dict(os.environ, GOOGLE_TTS_API_KEY=''):
             self.assertEqual(self.client.post(url, json=data, headers=headers).status_code, 503)
         post.assert_not_called()
-        wav = b'RIFF' + bytes(4) + b'WAVE' + bytes(36)
+        wav = audio_sample(1)
         post.return_value.status_code = 200
         post.return_value.json.return_value = {'audioContent': base64.b64encode(wav).decode()}
         result = self.client.post(url, json=data, headers=headers)
         self.assertEqual(result.mimetype, 'audio/wav')
-        self.assertEqual(result.data, wav)
+        rate, samples = speech._read_pcm(result.data)
+        self.assertEqual(rate, 24000)
+        self.assertEqual(len(samples), 2 * 24000 * (30 + 320 + 240) // 1000)
         self.assertEqual(post.call_args.args[0], 'https://texttospeech.googleapis.com/v1/text:synthesize')
         self.assertEqual(post.call_args.kwargs['headers']['X-Goog-Api-Key'], 'dummy')
         payload = post.call_args.kwargs['json']
         self.assertEqual(payload['voice']['name'], 'ko-KR-Neural2-A')
-        self.assertIn('칠번', payload['input']['ssml'])
+        self.assertEqual(post.call_args_list[0].kwargs['json']['input'], {'text': '칠번'})
+        self.assertIn('버스가 잠시 후 도착합니다.', payload['input']['ssml'])
         with patch.dict(os.environ, GOOGLE_TTS_DAILY_CHARS='0'):
-            self.assertEqual(self.client.post(url, json=data, headers=headers).data, wav)
+            self.assertEqual(self.client.post(url, json=data, headers=headers).data, result.data)
             self.assertEqual(self.client.post(url, json={'routes': ['8']}, headers=headers).status_code, 429)
-        post.assert_called_once()
+        self.assertEqual(post.call_count, 3)
         post.return_value.status_code = 403
         result = self.client.post(url, json={'routes': ['8']}, headers=headers)
         self.assertEqual(result.status_code, 502)
         self.assertNotIn('dummy', result.text)
+
+    @patch.dict(os.environ, GOOGLE_TTS_API_KEY='dummy', GOOGLE_TTS_DAILY_CHARS='25000')
+    @patch('modules.speech._synthesize', side_effect=[audio_sample(i) for i in range(1, 5)])
+    def test_speech_reorders_cached_numbers_and_only_bills_new_clips(self, synthesize):
+        conn = db.get_db_connection()
+        self.addCleanup(conn.close)
+        def used():
+            return conn.execute('SELECT sum(characters) FROM tts_usage').fetchone()[0]
+
+        speech.arrival_audio({'routes': ['66', '66-4']}, '고진역입구', '무수막 방면')
+        before = used()
+        self.assertEqual(before, sum(len(next(iter(c.args[0]['input'].values()))) for c in synthesize.call_args_list))
+        with patch.dict(os.environ, GOOGLE_TTS_DAILY_CHARS='0', GOOGLE_TTS_API_KEY=''):
+            wav = speech.arrival_audio({'routes': ['66-4', '66']}, '고진역입구', '무수막 방면')
+        self.assertEqual(used(), before)
+        self.assertEqual(synthesize.call_count, 3)
+        rate, samples = speech._read_pcm(wav)
+        self.assertEqual(samples, b'\x02\0' * 240 + bytes(2 * rate * 320 // 1000) +
+                         b'\x01\0' * 240 + bytes(2 * rate * 240 // 1000) + b'\x03\0' * 240)
+        speech.arrival_audio({'routes': ['66', '7', '66-4']}, '고진역입구', '무수막 방면')
+        self.assertEqual(synthesize.call_count, 4)
+        self.assertEqual(synthesize.call_args.args[0]['input'], {'text': '칠번'})
+        self.assertEqual(used() - before, len('칠번'))
+
+    @patch.dict(os.environ, GOOGLE_TTS_DAILY_CHARS='0')
+    def test_existing_whole_announcement_is_preserved(self):
+        conn = db.get_db_connection()
+        self.addCleanup(conn.close)
+        data = {'routes': ['66']}
+        key = speech._cache_key(speech._payload({'ssml': speech.announcement(data)}))
+        with conn:
+            conn.execute('INSERT INTO tts_cache(request_json,audio) VALUES (?,?)', (key, audio_sample(9)))
+        self.assertEqual(speech.arrival_audio(data), audio_sample(9))
 
     def test_kma(self):
         self.assertEqual(weather.grid(126.978, 37.5665), (60, 127))
