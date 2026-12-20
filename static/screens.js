@@ -21,7 +21,6 @@
             const count = devices.filter(input => input.checked).length;
             all.checked = count === devices.length;
             all.indeterminate = count > 0 && !all.checked;
-            deploy.querySelector('#selection').textContent = `총 ${devices.length}대 중 ${count}대 선택`;
             const clear = !count && devices.some(input => input.defaultChecked);
             submit.textContent = clear ? '배포 해제' : '화면 배포';
             submit.disabled = !count && !clear;
@@ -35,12 +34,7 @@
 
     const edit = root.querySelector('#edit');
     const fields = edit?.querySelector('form').elements;
-    const help = {
-        bus_station_arrival: '부가설명은 번호 뒤에 괄호로 표시하고 음성으로 안내합니다. 곧 도착하는 버스가 있으면 표시 5초 후부터 30초 간격으로 안내하며, 다른 화면으로 바뀌면 중단합니다.',
-        bus_station_weather: '선택한 정류소 위치의 날씨와 대기질을 표시합니다.',
-        everline: '역 코드 3개를 입력하세요. 예시 Y120, Y121, Y122',
-        text: '줄을 바꾸려면 Enter를 누르세요.'
-    };
+
 
     function setType(row = {}) {
         const command = fields.command.value;
@@ -60,9 +54,92 @@
         fields.message.required = command === 'text';
         fields.message.value = command === 'text' ? (row.value1 || '').replace(/\\n/g, '\n') : '';
         fields.desc.placeholder = name;
-        document.getElementById('type-help').textContent = help[command];
+        const station = command === 'bus_station_arrival' || command === 'bus_station_weather';
+        fields.value1.style.cursor = station ? 'pointer' : '';
+        if (station) fields.value1.setAttribute('aria-haspopup', 'dialog');
+        else fields.value1.removeAttribute('aria-haspopup');
     }
 
+    function switchModal(from, to) {
+        from.addEventListener('hidden.bs.modal', () => bootstrap.Modal.getOrCreateInstance(to).show(), {once: true});
+        bootstrap.Modal.getOrCreateInstance(from).hide();
+    }
+
+    function setupStationSearch() {
+        const modal = root.querySelector('#stationSearch');
+        const form = modal.querySelector('form');
+        const table = modal.querySelector('table');
+        const rows = table.querySelector('tbody');
+        const status = modal.querySelector('#stationStatus');
+        const input = fields.value1;
+        let search;
+
+        function openSearch(event) {
+            if (!input.hasAttribute('aria-haspopup')) return;
+            event.preventDefault();
+            switchModal(edit, modal);
+        }
+        input.addEventListener('click', openSearch);
+        input.addEventListener('keydown', event => {
+            if (event.key === 'Enter') openSearch(event);
+        });
+        modal.addEventListener('shown.bs.modal', () => form.elements.keyword.focus());
+        modal.addEventListener('hidden.bs.modal', () => {
+            search?.abort();
+            form.reset();
+            rows.replaceChildren();
+            table.hidden = true;
+            status.textContent = '';
+            bootstrap.Modal.getOrCreateInstance(edit).show();
+        });
+        rows.addEventListener('click', event => {
+            const row = event.target.closest('tr');
+            if (!row) return;
+            input.value = row.dataset.station;
+            bootstrap.Modal.getInstance(modal).hide();
+        });
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            const keyword = form.elements.keyword.value.trim();
+            if (!keyword) return;
+            search?.abort();
+            search = new AbortController();
+            const {signal} = search;
+            rows.replaceChildren();
+            table.hidden = true;
+            status.textContent = '검색 중…';
+            try {
+                const url = new URL(form.action);
+                url.searchParams.set('keyword', keyword);
+                const response = await fetch(url, {signal});
+                if (response.redirected) return location.assign(response.url);
+                const result = await response.json();
+                if (signal.aborted) return;
+                if (!response.ok) throw new Error(result.message);
+                for (const stop of result.data) {
+                    if (!stop.stationId) continue;
+                    const row = rows.insertRow();
+                    row.style.cursor = 'pointer';
+                    row.dataset.station = stop.stationId;
+                    for (const key of ['stationName', 'regionName', 'mobileNo', 'stationId']) {
+                        row.insertCell().textContent = stop[key] ?? '';
+                    }
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'btn btn-sm btn-outline-primary text-nowrap';
+                    button.textContent = '선택';
+                    button.setAttribute('aria-label', `${stop.stationName} ${stop.stationId} 선택`);
+                    row.insertCell().append(button);
+                }
+                table.hidden = !rows.children.length;
+                status.textContent = table.hidden ? '검색 결과가 없습니다.' : '';
+            } catch (error) {
+                if (!signal.aborted) status.textContent = error.message || '정류소를 검색하지 못했습니다.';
+            }
+        });
+    }
+
+    if (edit) setupStationSearch();
     fields?.command.addEventListener('change', () => setType());
     root.addEventListener('click', event => {
         if (event.target.closest('form')) return;
@@ -86,12 +163,14 @@
     });
 
     root.addEventListener('show.bs.modal', event => {
-        event.target.querySelector('.form-error').textContent = '';
+        const error = event.target.querySelector('.form-error');
+        if (error) error.textContent = '';
     });
 
     root.addEventListener('submit', async event => {
-        event.preventDefault();
         const form = event.target;
+        if (form.method !== 'post') return;
+        event.preventDefault();
         const body = new FormData(form);
         if (body.has('message')) body.set('value1', body.get('message'));
         const button = event.submitter || form.querySelector('button:not([type=button])');
@@ -104,6 +183,11 @@
             if (response.redirected) return location.assign(response.url);
             const result = await response.json();
             if (!response.ok) throw new Error(result.message);
+            if (result.prompt) {
+                root.querySelector('#saveOnly').onclick = () => location.assign(result.location);
+                switchModal(edit, root.querySelector('#publish'));
+                return;
+            }
             location.assign(result.location);
         } catch (failure) {
             const message = failure.message || '저장하지 못했습니다. 연결을 확인하고 다시 시도하세요.';

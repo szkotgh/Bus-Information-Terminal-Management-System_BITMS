@@ -1,4 +1,4 @@
-from flask import Blueprint, render_template, request
+from flask import Blueprint, redirect, request, url_for
 import db.domain.station as db_station
 from middleware.auth import login_required
 from modules import BusAPI
@@ -9,8 +9,7 @@ bp = Blueprint('station', __name__, url_prefix='/station')
 @bp.route('', methods=['GET'])
 @login_required
 def index():
-    station_list_result = db_station.get_station_list()
-    return render_template('manage/api/station.html', station_list=station_list_result)
+    return redirect(url_for('router.client.manage.terminal_showmanage.index'))
 
 @bp.route('', methods=['POST'])
 @login_required
@@ -60,8 +59,8 @@ def update():
 @bp.route('/search', methods=['GET'])
 @login_required
 def search_bus_station():
-    keyword = request.args.get('keyword', '')
+    keyword = request.args.get('keyword', '').strip()
     if not keyword:
         return utils.ResultDTO(400, '누락된 값을 확인하십시오.').to_response()
 
-    return utils.ResultDTO(200, "OK", BusAPI.search_bus_station(keyword.strip())).to_response()
+    return utils.ResultDTO(200, "OK", BusAPI.search_bus_station(keyword)).to_response()

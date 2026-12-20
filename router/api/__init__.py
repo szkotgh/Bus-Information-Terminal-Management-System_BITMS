@@ -24,15 +24,15 @@ def arrival_speech():
         screen_id = data.pop('screenId')
         if type(screen_id) is not int or not 0 < screen_id < 2**63:
             raise ProviderError('안내 화면 ID를 확인하세요.', 400)
-        screens = screen_show.active_screens(g.terminal.data['id'], screen_id)
-        if not screens or screens[0]['command'] != 'bus_station_arrival':
+        context = screen_show.voice_context(g.terminal.data['id'], screen_id)
+        if not context:
             raise ProviderError('단말기의 활성 버스 화면을 확인하세요.', 404)
-        screen = screens[0]
-        station = BusAPI.station_info(screen['value1'].strip())
+        station_id, label = context
+        station = BusAPI.station_info(station_id.strip())
         station_name = (station.get('stationName') or '').strip()
         if not station_name:
             raise ProviderError('정류소 이름을 확인하세요.')
-        label = (screen['value2'] or '').strip()
+        label = label.strip()
     wav = speech.arrival_audio(data, station_name, label)
     return Response(wav, mimetype='audio/wav', headers={'Cache-Control': 'private, no-store'})
 

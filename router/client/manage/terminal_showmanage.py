@@ -7,6 +7,7 @@ from flask import Blueprint, flash, redirect, render_template, request, url_for
 import db
 from db.domain import screen_show
 from middleware.auth import login_required
+from modules.extensions import socketio
 from modules.screen_types import TYPES
 
 bp = Blueprint('terminal_showmanage', __name__, url_prefix='/terminal_showmanage')
@@ -42,7 +43,7 @@ def item_values(form):
             first, second, third, str(positive(duration or '5')))
 
 
-def change(conn, form):
+def change(conn, form, notifications):
     action = form.get('action')
     if action in ('create', 'rename'):
         name = form.get('name', '').strip()
@@ -66,8 +67,15 @@ def change(conn, form):
         return None, "프리셋을 삭제했습니다."
     if action == 'assign':
         ids = {positive(tid) for tid in form.getlist('terminal_id')}
-        screen_show.assign(conn, pid, ids)
+        affected = screen_show.assign(conn, pid, ids)
+        notifications.update(screen_show.publish(conn, affected))
         return pid, f"단말기 {len(ids)}대에 지정했습니다." if ids else "단말기 지정을 해제했습니다."
+    if action == 'publish':
+        ids = screen_show.assigned_ids(conn, pid)
+        if not ids:
+            raise ValueError("이 프리셋에 지정된 단말기가 없습니다.")
+        notifications.update(screen_show.publish(conn, ids))
+        return pid, f"단말기 {len(ids)}대에 화면 갱신을 요청했습니다."
     if action == 'sample':
         screen_show.add_sample(conn, pid)
         return pid, "고진역입구 샘플 화면 4개를 추가했습니다."
@@ -96,18 +104,26 @@ def index():
 @bp.post('')
 @login_required
 def update():
+    notifications = {}
     try:
         with closing(db.get_db_connection()) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
-            pid, message = change(conn, request.form)
+            pid, message = change(conn, request.form, notifications)
     except (ValueError, sqlite3.IntegrityError) as error:
         message = str(error) if isinstance(error, ValueError) else "같은 이름의 프리셋이 있습니다."
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             return {'message': message}, 400
         flash(message, 'error')
         return redirect(url_for('.index', preset=request.form.get('playlist_id', type=int)), 303)
-    flash(message, 'success')
+    # Emit only after the new revision and assignments have committed.
+    if socketio.server is not None:
+        for tid, revision in notifications.items():
+            socketio.emit('reload_screens', {'revision': revision}, to=f'device:{tid}', namespace='/terminal')
     destination = url_for('.index', preset=pid)
+    if (request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+            and request.form.get('action') == 'save' and request.form.get('item_id')):
+        return {'location': destination, 'prompt': True}
+    flash(message, 'success')
     if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
         return {'location': destination}
     return redirect(destination, 303)

@@ -16,6 +16,7 @@ def handle_socket_connect():
     
     if terminal:
         sid_to_terminal[request.sid] = terminal
+        join_room(f"device:{terminal['id']}")
 
 @socketio.on('disconnect', namespace='/terminal')
 def handle_socket_disconnect(reason=None):

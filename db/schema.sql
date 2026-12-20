@@ -37,6 +37,12 @@ CREATE TABLE IF NOT EXISTS terminal_playlist (
     playlist_id INTEGER NOT NULL REFERENCES screen_playlist(id) ON DELETE RESTRICT
 );
 
+CREATE TABLE IF NOT EXISTS terminal_deployment (
+    terminal_id INTEGER PRIMARY KEY REFERENCES terminal(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL DEFAULT 0,
+    voice_context TEXT
+);
+
 CREATE TABLE IF NOT EXISTS playlist_item (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     playlist_id INTEGER NOT NULL REFERENCES screen_playlist(id) ON DELETE CASCADE,

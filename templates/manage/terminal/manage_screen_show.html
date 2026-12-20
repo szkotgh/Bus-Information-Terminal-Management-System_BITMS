@@ -57,8 +57,7 @@
         <h4 class="mb-0">화면 관리</h4>
         <button class="btn btn-primary" data-item="new">화면 추가</button>
     </div>
-    <p class="form-text">활성화된 화면을 순서대로 재생합니다. 행을 클릭하면 화면을 수정할 수 있습니다.{% if current.devices %} 변경 사항은 배포된 단말기 {{ current.devices }}대에 반영됩니다.{% endif %}</p>
-    <div class="table-responsive">
+    <div class="table-responsive mt-2">
         <table class="table table-hover align-middle">
             <caption class="visually-hidden">화면 재생 순서</caption>
             <thead class="text-nowrap">
@@ -118,7 +117,6 @@
     <section class="mt-4" aria-labelledby="deploy-title">
         <h4 id="deploy-title">화면 배포</h4>
         {% if terminals %}
-        <p class="form-text">선택한 단말기의 기존 프리셋이 교체됩니다. 선택을 해제하면 이 프리셋의 배포가 중단됩니다.</p>
         <form method="post" id="deploy">
             {{ fields('assign') }}
             <div class="table-responsive">
@@ -145,7 +143,6 @@
             </div>
             <div class="form-error text-danger" role="alert"></div>
             <div class="d-flex align-items-center justify-content-end gap-3">
-                <span class="text-muted" id="selection" aria-live="polite"></span>
                 <button class="btn btn-primary">화면 배포</button>
             </div>
         </form>
@@ -206,8 +203,26 @@
             <input class="form-check-input" type="checkbox" id="active" name="is_active" value="1">
             <label for="active" class="form-check-label">화면 활성화</label>
         </div>
-        <div id="type-help" class="form-text"></div>
     {% endcall %}
+    {% include 'manage/api/station.html' %}
+    <div class="modal fade" id="publish" tabindex="-1" aria-labelledby="publish-title" aria-describedby="publish-question" data-bs-backdrop="static" data-bs-keyboard="false">
+        <div class="modal-dialog modal-dialog-centered">
+            <form class="modal-content" method="post">
+                {{ fields('publish') }}
+                <div class="modal-header">
+                    <h5 class="modal-title" id="publish-title">화면 프리셋 수정 완료</h5>
+                </div>
+                <div class="modal-body">
+                    <p class="mb-0" id="publish-question">단말기 화면을 설정한 콘텐츠로 즉시 배포하시겠습니까?</p>
+                    <div class="form-error text-danger" role="alert"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" id="saveOnly">수정만 진행</button>
+                    <button class="btn btn-primary">즉시 배포</button>
+                </div>
+            </form>
+        </div>
+    </div>
     {% endif %}
 </main>
 {% endblock %}

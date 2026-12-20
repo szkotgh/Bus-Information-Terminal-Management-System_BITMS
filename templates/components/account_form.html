@@ -7,12 +7,14 @@
     <label for="username" class="form-label">아이디</label>
     <input id="username" name="username" maxlength="64" value="{{ request.form.get('username','') }}" autocomplete="username" class="form-control mb-3" required>
     <label for="password" class="form-label">비밀번호</label>
-    <input id="password" name="password" type="password" class="form-control" required
-           autocomplete="{{ 'new-password' if creating else 'current-password' }}" {% if creating %}minlength="8"{% endif %}>
+    <input id="password" name="password" type="password" class="form-control{{ ' is-invalid' if password_error }}" required
+           autocomplete="{{ 'new-password' if creating else 'current-password' }}" {% if creating %}minlength="8" aria-describedby="password-error"{% endif %}>
     {% if creating %}
-    <div class="form-text">공백 없이 영문, 숫자, 기호로 8자 이상 입력하세요.</div>
-    <label for="confirm_password" class="form-label mt-3">비밀번호 확인</label>
-    <input id="confirm_password" type="password" name="confirm_password" autocomplete="new-password" class="form-control" required>
+    <div id="password-error" class="invalid-feedback d-block" style="min-height: 1.5em" aria-live="polite">{{ password_error }}</div>
+    <label for="confirm_password" class="form-label mt-1">비밀번호 확인</label>
+    <input id="confirm_password" type="password" name="confirm_password" autocomplete="new-password" class="form-control{{ ' is-invalid' if confirm_error }}" aria-describedby="confirm-error" required>
+    <div id="confirm-error" class="invalid-feedback d-block" style="min-height: 1.5em" aria-live="polite">{{ confirm_error }}</div>
     {% endif %}
-    <button type="submit" class="btn btn-primary mt-3">{{ action }}</button>
+    <button type="submit" class="btn btn-primary {{ 'mt-1' if creating else 'mt-3' }}">{{ action }}</button>
 </form>
+{% if creating %}<script src="{{ url_for('static', filename='account.js') }}" defer></script>{% endif %}

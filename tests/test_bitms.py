@@ -46,7 +46,7 @@ class BitmsTests(unittest.TestCase):
         self.assertEqual(self.submit('/client/login', dict(username='second', password='wrong'), second).status_code, 401)
         self.assertEqual(self.submit('/client/login', dict(username='second', password='Test-Only!2026'), second).status_code, 302)
         for path in ['accounts', 'session', 'terminal', 'terminal_showmanage', 'weather',
-                     'everline', 'station', 'audio', 'terminal_livescreen', 'terminal_status', 'password']:
+                     'everline', 'audio', 'terminal_livescreen', 'terminal_status', 'password']:
             self.assertEqual(second.get('/client/manage/' + path).status_code, 200, path)
         self.assertEqual(second.get('/client/manage/screen_preset').status_code, 404)
         self.assertEqual(second.get('/client/manage/screen_preset/list').status_code, 404)
@@ -58,6 +58,32 @@ class BitmsTests(unittest.TestCase):
         self.assertIsNotNone(account.authenticate('second', 'Updated-2026!'))
         self.assertEqual(second.get('/client/manage/accounts').status_code, 302)
         self.assertEqual(self.client.get('/client/manage/accounts').status_code, 200)
+
+    def test_inline_password_errors(self):
+        self.register()
+        path = '/client/manage/accounts'
+        for value, confirmation, field, message in [
+            ('short', 'short', 'password', '8자리 이상'),
+            ('with space', 'with space', 'password', '공백'),
+            ('invalid한글입력', 'invalid한글입력', 'password', '영숫자'),
+            ('Test-Only!2026', 'different', 'confirm_password', '일치하지 않습니다'),
+        ]:
+            response = self.submit(path, dict(username='candidate', password=value, confirm_password=confirmation))
+            self.assertRegex(response.text, f'id="{field}"[^>]*is-invalid')
+            self.assertIn(message, response.text)
+            self.assertNotIn('alert-danger', response.text)
+        self.assertEqual(len(account.list_accounts()), 1)
+
+    @patch('modules.BusAPI.search_bus_station')
+    def test_embedded_station_search(self, search):
+        self.register()
+        station = '/client/manage/station'
+        self.assertNotIn('버스 정류소 검색', self.client.get('/client').text)
+        self.assertEqual(self.client.get(station).location, '/client/manage/terminal_showmanage')
+        search.return_value = [{'stationId': '228000319', 'stationName': '고진역입구'}]
+        response = self.client.get(station + '/search', query_string={'keyword': ' 고진역입구 '})
+        search.assert_called_once_with('고진역입구')
+        self.assertEqual(response.json['data'][0]['stationId'], '228000319')
 
     def test_migration(self):
         conn = db.get_db_connection()
@@ -144,6 +170,54 @@ class BitmsTests(unittest.TestCase):
         change('delete', 2)
         self.assertEqual(len(screen_show.management_view(1)['playlists']), 1)
         self.assertEqual(len(screens()), 2)
+
+    @patch('router.client.manage.terminal_showmanage.socketio')
+    def test_save_and_publish(self, socketio):
+        self.register()
+        for i in (1, 2, 3):
+            terminal.create_terminal(str(i), f'token{i}')
+        conn = db.get_db_connection()
+        self.addCleanup(conn.close)
+        with conn:
+            pid = screen_show.create(conn, '공유')
+            screen_show.add_sample(conn, pid)
+            screen_show.assign(conn, pid, {1, 2})
+        path = '/client/manage/terminal_showmanage'
+        page = self.client.get(path).text
+        for label in ('버스 정류소 도착 정보', '버스 정류소 날씨 정보', '에버라인 운행 정보',
+                      '텍스트 출력', '화면 프리셋 수정 완료', '수정만 진행', '즉시 배포', '버스 정류소 검색'):
+            self.assertIn(label, page)
+        self.assertNotIn('활성화된 화면을 순서대로', page)
+        self.assertNotIn('type-help', page)
+        csrf = re.search(r'name="csrf-token" content="([^"]+)"', page)[1]
+        def change(action, **payload):
+            return self.client.post(path, data=dict(action=action, playlist_id=pid, **payload),
+                                    headers={'X-CSRFToken': csrf, 'X-Requested-With': 'XMLHttpRequest'})
+        def state(tid, mode):
+            return self.client.get('/api/terminal/screen_preset', query_string={'mode': mode},
+                                   headers={'Authorization': f'Bearer token{tid}'}).json['data']
+        for tid in (1, 2):
+            self.assertEqual(state(tid, 'start')['screens'][0]['value2'], '무수막 방면')
+        saved = change('save', command='bus_station_arrival', is_active=1, order_id=1, item_id=1,
+                       value1='228000322', value2='새 방면', value3=3, value4=5)
+        self.assertTrue(saved.json['prompt'])
+        self.assertEqual(state(1, 'check'), {'revision': 0})
+        self.assertEqual(screen_show.voice_context(1, 1), ['228000319', '무수막 방면'])
+        self.assertEqual(state(2, 'start')['screens'][0]['value2'], '새 방면')
+        socketio.emit.assert_not_called()
+        self.assertEqual(self.client.post(path, data=dict(action='publish', playlist_id=pid)).status_code, 400)
+        self.assertEqual(change('publish').status_code, 200)
+        self.assertEqual(socketio.emit.call_count, 2)
+        for tid in (1, 2):
+            socketio.emit.assert_any_call('reload_screens', {'revision': 1}, to=f'device:{tid}', namespace='/terminal')
+            self.assertEqual(state(tid, 'check'), {'revision': 1})
+            self.assertEqual(state(tid, 'start')['screens'][0]['value1'], '228000322')
+            self.assertEqual(screen_show.voice_context(tid, 1), ['228000322', '새 방면'])
+        self.assertEqual(state(3, 'check'), {'revision': 0})
+        self.assertEqual(change('assign', terminal_id=[2,3]).status_code, 200)
+        self.assertIsNone(screen_show.voice_context(1, 1))
+        self.assertEqual(state(1, 'start'), {'revision': 2, 'screens': []})
+        self.assertEqual(state(3, 'check'), {'revision': 1})
 
     @patch.dict(os.environ, DATA_GO_KR_SERVICEKEY='test%2Bkey')
     @patch('modules.providers.fetch')

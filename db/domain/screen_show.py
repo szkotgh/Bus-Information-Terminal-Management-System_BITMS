@@ -1,5 +1,6 @@
 """Shared playlists and the terminal-specific projection used by BITP."""
 from contextlib import closing
+import json
 import sqlite3
 
 import db
@@ -26,19 +27,64 @@ def management_view(selected):
     return dict(playlists=playlists, current=current, items=[dict(i) for i in items], terminals=terminals)
 
 
-def active_screens(terminal_id, screen_id=None):
-    query = """
+def _active_screens(conn, terminal_id):
+    rows = conn.execute("""
         SELECT i.*, a.terminal_id FROM terminal_playlist a
         JOIN playlist_item i ON i.playlist_id=a.playlist_id
         WHERE a.terminal_id=? AND i.is_active=1
-    """
-    args = [terminal_id]
-    if screen_id is not None:
-        query += " AND i.id=?"
-        args.append(screen_id)
+        ORDER BY i.order_id, i.id
+    """, (terminal_id,))
+    return [dict(row, preset_info=preset_info(row['command'])) for row in rows]
+
+
+def active_screens(terminal_id):
     with closing(db.get_db_connection()) as conn:
-        return [dict(row, preset_info=preset_info(row['command']))
-                for row in conn.execute(query + " ORDER BY i.order_id, i.id", args)]
+        return _active_screens(conn, terminal_id)
+
+
+def _revision(conn, terminal_id):
+    row = conn.execute("SELECT revision FROM terminal_deployment WHERE terminal_id=?", (terminal_id,)).fetchone()
+    return row['revision'] if row else 0
+
+
+def deployment(terminal_id, *, start):
+    # An ordinary status check must never apply a saved edit to a running device.
+    with closing(db.get_db_connection()) as conn, conn:
+        if not start:
+            return {'revision': _revision(conn, terminal_id)}
+        conn.execute('BEGIN IMMEDIATE')
+        screens = _active_screens(conn, terminal_id)
+        context = {s['id']: [s['value1'], s['value2']] for s in screens if s['command'] == 'bus_station_arrival'}
+        conn.execute("""
+            INSERT INTO terminal_deployment(terminal_id,voice_context) VALUES (?,?)
+            ON CONFLICT(terminal_id) DO UPDATE SET voice_context=excluded.voice_context
+        """, (terminal_id, json.dumps(context, ensure_ascii=False)))
+        return {'revision': _revision(conn, terminal_id), 'screens': screens}
+
+
+def voice_context(terminal_id, screen_id):
+    # A saved station or direction stays pending for speech as well as the display.
+    with closing(db.get_db_connection()) as conn:
+        row = conn.execute("SELECT voice_context FROM terminal_deployment WHERE terminal_id=?", (terminal_id,)).fetchone()
+        if row and row['voice_context'] is not None:
+            return json.loads(row['voice_context']).get(str(screen_id))
+        # Older terminals do not register a startup snapshot.
+        for screen in _active_screens(conn, terminal_id):
+            if screen['id'] == screen_id and screen['command'] == 'bus_station_arrival':
+                return screen['value1'], screen['value2']
+
+
+def assigned_ids(conn, playlist_id):
+    return {row[0] for row in conn.execute(
+        "SELECT terminal_id FROM terminal_playlist WHERE playlist_id=?", (playlist_id,))}
+
+
+def publish(conn, terminal_ids):
+    conn.executemany("""
+        INSERT INTO terminal_deployment(terminal_id,revision) VALUES (?,1)
+        ON CONFLICT(terminal_id) DO UPDATE SET revision=revision+1
+    """, [(tid,) for tid in terminal_ids])
+    return {tid: _revision(conn, tid) for tid in terminal_ids}
 
 
 def create(conn, name):
@@ -65,8 +111,7 @@ def duplicate(conn, source):
 
 
 def assign(conn, playlist_id, terminal_ids):
-    current = {row[0] for row in conn.execute(
-        "SELECT terminal_id FROM terminal_playlist WHERE playlist_id=?", (playlist_id,))}
+    current = assigned_ids(conn, playlist_id)
     conn.executemany("DELETE FROM terminal_playlist WHERE terminal_id=? AND playlist_id=?",
                      [(tid, playlist_id) for tid in current - terminal_ids])
     try:
@@ -76,6 +121,9 @@ def assign(conn, playlist_id, terminal_ids):
         """, [(tid, playlist_id) for tid in terminal_ids - current])
     except sqlite3.IntegrityError:
         raise ValueError("삭제된 단말기가 있습니다. 새로고침 후 다시 시도하세요.") from None
+    conn.executemany("UPDATE terminal_deployment SET voice_context=NULL WHERE terminal_id=?",
+                     [(tid,) for tid in current ^ terminal_ids])
+    return current | terminal_ids
 
 
 def save_item(conn, playlist_id, item_id, values):

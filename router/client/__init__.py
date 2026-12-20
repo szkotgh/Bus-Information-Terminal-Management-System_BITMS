@@ -36,10 +36,25 @@ def setup():
         try:
             account_id = create_from_form(owner=True)
         except ValueError as error:
-            flash(str(error), 'error')
+            return registration_error(error, owner=True)
         else:
             return start_session(account_id)
     return render_template('login.html', setup=True, legacy=account.legacy_password() is not None)
+
+
+def registration_error(error, *, owner):
+    password = request.form.get('password', '')
+    validation = utils.is_valid_password(password)
+    errors = {}
+    if not validation.success:
+        errors['password_error'] = validation.detail
+    if request.form.get('confirm_password') != password:
+        errors['confirm_error'] = '비밀번호가 일치하지 않습니다.'
+    if not errors:
+        flash(str(error), 'error')
+    if owner:
+        return render_template('login.html', setup=True, legacy=account.legacy_password() is not None, **errors)
+    return render_template('manage/accounts.html', accounts=account.list_accounts(), **errors)
 
 
 def create_from_form(*, owner):
@@ -57,7 +72,7 @@ def accounts():
         try:
             create_from_form(owner=False)
         except ValueError as error:
-            flash(str(error), 'error')
+            return registration_error(error, owner=False)
         else:
             flash('관리자 계정을 발급했습니다.', 'success')
             return redirect(url_for('.accounts'))
