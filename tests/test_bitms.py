@@ -320,6 +320,17 @@ class BitmsTests(unittest.TestCase):
         with self.assertRaises(providers.ProviderError):
             BusAPI.station_info('invalid')
 
+    @patch.dict(os.environ, DATA_GO_KR_SERVICEKEY='test')
+    @patch('modules.providers.monotonic', side_effect=[0, 30, 59.9, 60])
+    @patch('modules.providers.fetch')
+    def test_bus_arrival_cache_uses_one_minute_buckets(self, fetch, clock):
+        providers._load.cache_clear()
+        self.addCleanup(providers._load.cache_clear)
+        fetch.return_value = {'response': {'msgHeader': {'resultCode': 4}}}
+        for expected in (1, 1, 1, 2):
+            BusAPI.get_bus_arrival_station('123')
+            self.assertEqual(fetch.call_count, expected)
+
     def test_speech_input(self):
         self.assertEqual(speech.route_name('5-3'), '오 다시 삼')
         self.assertEqual(speech.route_name('5002A'), '오천이 에이')

@@ -27,4 +27,4 @@ def get_bus_route_station_list(route_id):
 
 
 def get_bus_arrival_station(station_id):
-    return _query("arrival", "getBusArrivalList", "busArrivalList", 30, stationId=station_id)
+    return _query("arrival", "getBusArrivalList", "busArrivalList", 60, stationId=station_id)
