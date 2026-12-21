@@ -1,0 +1,53 @@
+<div class="modal fade" id="status-graph" tabindex="-1" aria-labelledby="graph-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="graph-title">단말기 상태 그래프</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
+            </div>
+            <div class="modal-body">
+                <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
+                    <select class="form-select form-select-sm w-auto" id="graph-metric" aria-label="그래프 항목">
+                        <option value="cpu">CPU 사용량</option>
+                        <option value="temperature">CPU 온도</option>
+                        <option value="memory">메모리 사용량</option>
+                        <option value="disk">디스크 사용량</option>
+                        <option value="volume">오디오 볼륨</option>
+                    </select>
+                    <div role="group" class="btn-group btn-group-sm flex-wrap" aria-label="조회 기간">
+                        {% for duration, label in [(300, '5분'), (3600, '1시간'), (10800, '3시간'), (86400, '24시간'), (604800, '1주일'), (2592000, '한 달')] %}
+                        <button class="btn btn-outline-secondary {{ 'active' if loop.first }}" data-window="{{ duration }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
+                        {% endfor %}
+                    </div>
+                </div>
+                <div class="plot my-3">
+                    <svg id="chart" class="text-primary" tabindex="0" role="img" aria-describedby="chart-summary">
+                        <defs>
+                            <linearGradient id="area" x1="0" x2="0" y1="0" y2="1">
+                                <stop stop-color="currentColor" stop-opacity=".18"/>
+                                <stop offset="100%" stop-color="currentColor" stop-opacity=".015"/>
+                            </linearGradient>
+                        </defs>
+                        <g id="chart-grid"></g>
+                        <path id="chart-area" fill="url(#area)"/>
+                        <path id="chart-line" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+                        <circle id="chart-end" r="4.5" fill="currentColor" stroke="white" stroke-width="2"/>
+                        <g id="guide" visibility="hidden">
+                            <line stroke="currentColor" stroke-dasharray="4 3"/>
+                            <circle r="5" fill="white" stroke="currentColor" stroke-width="2"/>
+                        </g>
+                    </svg>
+                    <div id="chart-tooltip" class="bg-dark text-white rounded px-2 py-1 small" hidden></div>
+                    <div id="empty-chart" class="text-center text-muted"></div>
+                </div>
+                <div id="chart-summary" class="small text-end"></div>
+                <div id="history-error" class="alert alert-warning mt-2 mb-0" role="alert" hidden>
+                    이력을 불러오지 못했습니다. <button class="btn btn-link btn-sm">다시 시도</button>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary btn-sm" data-bs-dismiss="modal">닫기</button>
+            </div>
+        </div>
+    </div>
+</div>

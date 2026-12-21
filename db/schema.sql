@@ -57,14 +57,36 @@ CREATE TABLE IF NOT EXISTS playlist_item (
 );
 CREATE INDEX IF NOT EXISTS playlist_order ON playlist_item(playlist_id, order_id, id);
 
--- CREATE TABLE IF NOT EXISTS terminal_status (
---     terminal_id INTEGER NOT NULL,
---     ...
---     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+CREATE TABLE IF NOT EXISTS terminal_metric (
+    terminal_id INTEGER NOT NULL REFERENCES terminal(id) ON DELETE CASCADE,
+    ts INTEGER NOT NULL,
+    cpu REAL,
+    temperature REAL,
+    memory REAL,
+    disk REAL,
+    volume REAL,
+    PRIMARY KEY (terminal_id, ts)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS terminal_metric_expiry ON terminal_metric(ts);
 
---     PRIMARY KEY (terminal_id),
---     FOREIGN KEY (terminal_id) REFERENCES terminal(id) ON DELETE CASCADE
--- );
+-- Aligned checkpoints for week and month queries.
+CREATE TABLE IF NOT EXISTS terminal_metric_archive (
+    terminal_id INTEGER NOT NULL REFERENCES terminal(id) ON DELETE CASCADE,
+    bucket INTEGER NOT NULL,
+    ts INTEGER NOT NULL,
+    cpu REAL,
+    temperature REAL,
+    memory REAL,
+    disk REAL,
+    volume REAL,
+    PRIMARY KEY (terminal_id, bucket)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS terminal_archive_expiry ON terminal_metric_archive(ts);
+
+CREATE TABLE IF NOT EXISTS terminal_last_seen (
+    terminal_id INTEGER PRIMARY KEY REFERENCES terminal(id) ON DELETE CASCADE,
+    ts INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS station (
     station_id INTEGER PRIMARY KEY,

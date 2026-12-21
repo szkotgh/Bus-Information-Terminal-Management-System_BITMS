@@ -18,7 +18,7 @@ os.environ["BITMS_DB"] = str(Path(_temp.name) / "test.db")
 from app import app, socketio
 from sockets.terminal_livescreen import NS, latest
 import db
-from db.domain import account, screen_show, terminal
+from db.domain import account, screen_show, terminal, terminal_metric
 from modules import providers, BusAPI, weather, speech
 
 
@@ -128,6 +128,163 @@ class BitmsTests(unittest.TestCase):
         socketio.emit('reload_screens', {'revision': 1}, to='device:1', namespace=ns)
         self.assertEqual([e['name'] for e in daemon.get_received(ns)], ['command'])
         self.assertEqual([e['name'] for e in display.get_received(ns)], ['reload_screens'])
+
+    def test_history_collected_without_viewers_and_scoped_to_selected_terminal(self):
+        self.register()
+        terminal.create_terminal('first', 'one')
+        terminal.create_terminal('second', 'two')
+        ns = '/terminal'
+        daemon = self.socket_client(ns, 'one')
+        display = self.socket_client(ns, 'one', 'display')
+        report = json.dumps(dict(hardware_info=dict(cpu_usages=[15, 45], cpu_temp=47.5,
+                                total_memory=4, used_memory=1, total_disk=10, used_disk=8),
+                                network_info={'ip': '192.0.2.1'}, service_info=[],
+                                audio_info={'volume': 0, 'current': 'private.wav'}))
+        display.emit('status', report, namespace=ns)
+        daemon.emit('status', '{"service_info":[]}', namespace=ns)
+        daemon.emit('status', 'not json', namespace=ns)
+        self.assertEqual(terminal_metric.history(1, 300)['points'], [])
+        daemon.emit('status', report, namespace=ns)
+        db.init_db()
+        admin = self.socket_client(ns)
+
+        def history(tid, window=300):
+            return admin.emit('status_history', tid, window, namespace=ns, callback=True)
+
+        self.assertFalse(history(1))
+        self.assertFalse(daemon.emit('status_history', 1, 300, namespace=ns, callback=True))
+        joined = admin.emit('join_terminal', 1, True, namespace=ns, callback=True)
+        self.assertFalse(history(2))
+        self.assertFalse(history(1, 9999999))
+        point, = history(1)['points']
+        self.assertEqual(joined, {'last_seen': point['ts']})
+        self.assertEqual(point, dict(ts=point['ts'], cpu=30, temperature=47.5, memory=25,
+                                     disk=80, volume=0))
+        admin.get_received(ns)
+        daemon.emit('status', report, namespace=ns)
+        event, = admin.get_received(ns)
+        self.assertEqual(event['name'], 'device_status')
+        self.assertEqual(event['args'][0], report)
+        self.assertEqual(event['args'][1]['cpu'], 30)
+        admin.emit('join_terminal', 2, True, namespace=ns)
+        self.assertFalse(history(1))
+        self.assertEqual(history(2)['points'], [])
+        admin.emit('leave_terminal', 2, namespace=ns)
+        self.assertFalse(history(2))
+        terminal.delete_terminal(1)
+        self.assertEqual(terminal_metric.history(1, 300)['points'], [])
+
+    @patch('db.domain.terminal_metric.time')
+    def test_metric_retention_buckets_and_missing_readings(self, clock):
+        terminal.create_terminal('first', 'one')
+        clock.time.return_value = 100000
+        point = terminal_metric.sample(dict(hardware_info=dict(cpu_usages=['bad', True, -1, 101],
+                                      cpu_temp='hot', total_memory=0, used_memory=0,
+                                      total_disk=1, used_disk=2), audio_info={'volume': 120}))
+        self.assertTrue(all(value is None for key, value in point.items() if key != 'ts'))
+        self.assertEqual(terminal_metric.sample(dict(hardware_info=None, audio_info={'volume': '65'}))['volume'], 65)
+        self.assertEqual(terminal_metric.sample(dict(hardware_info={'cpu_temp': 50}, audio_info=None))['temperature'], 50)
+        for ts in (13599, 13600, 99600, 99991, 99999, 100000):
+            terminal_metric.save(1, dict(point, ts=ts))
+        terminal_metric.save(1, dict(point, cpu=43))
+        short = terminal_metric.history(1, 300)['points']
+        self.assertEqual([p['ts'] for p in short], [99991, 99999, 100000])
+        self.assertEqual(short[-1]['cpu'], 43)
+        hour = terminal_metric.history(1, 3600)
+        self.assertEqual(hour['step'], 12)
+        self.assertEqual([p['ts'] for p in hour['points']], [99600, 99991, 100000])
+        self.assertEqual(terminal_metric.history(1, 86400)['points'][0]['ts'], 99600)
+        conn = db.get_db_connection()
+        self.addCleanup(conn.close)
+        self.assertEqual(conn.execute('SELECT MIN(ts) FROM terminal_metric').fetchone()[0], 13600)
+
+    @patch('db.domain.terminal_metric.time')
+    def test_long_windows_are_bounded_and_keep_last_seen(self, clock):
+        terminal.create_terminal('active', 'one')
+        terminal.create_terminal('offline', 'two')
+        hour, day = 3600, 86400
+        now = 100 * day - 9 * hour + 2 * hour  # 02:00 in Korea
+        clock.time.return_value = now
+        point = terminal_metric.sample(dict(hardware_info={}, audio_info={}))
+        self.assertIsNone(terminal_metric.last_seen(2))
+        old = now - 32 * day
+        terminal_metric.save(2, dict(point, ts=old))
+        conn = db.get_db_connection()
+        self.addCleanup(conn.close)
+        # Prime a month of checkpoints, then ingest live readings out of order.
+        with conn:
+            conn.executemany('INSERT INTO terminal_metric_archive(terminal_id,bucket,ts,cpu) VALUES(1,?,?,1)',
+                             [((ts + 9 * hour) // 288, ts) for ts in range(now - 31 * day, now, 288)])
+        for age in (3601, 50, 10, 0, 1):
+            terminal_metric.save(1, dict(point, ts=now - age, cpu=40 if not age else 30))
+        for duration, step in [(7 * day, 2016), (30 * day, 8640)]:
+            result = terminal_metric.history(1, duration)
+            self.assertEqual(result['step'], step)
+            self.assertEqual(len(result['points']), 300)
+            self.assertEqual(result['points'][-1]['ts'], now)
+            self.assertEqual(result['points'][-1]['cpu'], 40)
+            self.assertLess(result['points'][-2]['ts'], now - (now + 9 * hour) % step)
+        self.assertEqual(terminal_metric.last_seen(1), now)
+        self.assertEqual(terminal_metric.last_seen(2), old)
+        self.assertEqual(conn.execute('SELECT COUNT(*) FROM terminal_metric_archive WHERE terminal_id=2').fetchone()[0], 0)
+        terminal.delete_terminal(2)
+        self.assertIsNone(terminal_metric.last_seen(2))
+
+    @patch('db.domain.terminal_metric.time')
+    def test_all_chart_windows_have_300_distinct_buckets(self, clock):
+        terminal.create_terminal('first', 'one')
+        now = 210 * 86400 - 9 * 3600  # exact boundary for every window
+        conn = db.get_db_connection()
+        self.addCleanup(conn.close)
+        with conn:
+            conn.executemany('INSERT INTO terminal_metric(terminal_id,ts,cpu) VALUES(1,?,20)',
+                             ((ts,) for ts in range(now - 86400, now + 290)))
+            conn.executemany('INSERT INTO terminal_metric_archive(terminal_id,bucket,ts,cpu) VALUES(1,?,?,20)',
+                             (((ts + 32400) // 288, ts) for ts in range(now - 30 * 86400, now + 289, 288)))
+        for window, step in [(300, 1), (3600, 12), (10800, 36), (86400, 288),
+                             (604800, 2016), (2592000, 8640)]:
+            for offset in (0, 1, 287, 288):
+                with self.subTest(window=window, offset=offset):
+                    clock.time.return_value = now + offset
+                    result = terminal_metric.history(1, window)
+                    self.assertEqual(result['step'], step)
+                    buckets = [(p['ts'] + result['offset']) // step for p in result['points']]
+                    last = (now + offset + result['offset']) // step
+                    self.assertEqual(buckets, list(range(last - 299, last + 1)))
+
+    def test_ping_targets_the_correct_device_and_browser(self):
+        self.register()
+        terminal.create_terminal('first', 'one')
+        terminal.create_terminal('second', 'two')
+        for ns in (NS, '/terminal'):
+            device = self.socket_client(ns, 'one')
+            other = self.socket_client(ns, 'two')
+            admin = self.socket_client(ns)
+            viewer = self.socket_client(ns)
+            if ns == NS:
+                self.assertTrue(device.emit('terminal_ping', namespace=ns, callback=True))
+                self.assertFalse(admin.emit('terminal_ping', namespace=ns, callback=True))
+                args = (1,)
+            else:
+                device.emit('status', json.dumps(dict(hardware_info={}, network_info={},
+                                                       audio_info={}, service_info=[])), namespace=ns)
+                args = (1, True)
+            for client in (admin, viewer):
+                client.emit('join_terminal', *args, namespace=ns)
+                client.get_received(ns)
+            device.get_received(ns)
+            with patch('sockets.latency.monotonic', side_effect=[1, 1, 1.015, 1.025]):
+                admin.emit('measure_links', namespace=ns)
+                admin.emit('measure_links', namespace=ns)
+                for target in (admin, device):
+                    self.assertEqual([e['name'] for e in target.get_received(ns)], ['latency_probe'])
+                    manager = socketio.server.manager
+                    sid = manager.sid_from_eio_sid(target.eio_sid, ns)
+                    manager.trigger_callback(sid, 1, [8.2] if target == device and ns == NS else [])
+            t2s = {'link': 't2s', 'ms': 8.2 if ns == NS else 25}
+            self.assertEqual([e['args'][0] for e in admin.get_received(ns)], [{'link': 's2c', 'ms': 15}, t2s])
+            self.assertEqual([e['args'][0] for e in viewer.get_received(ns)], [t2s])
+            self.assertFalse(other.get_received(ns))
 
     def test_accounts(self):
         self.assertEqual(self.client.get('/', follow_redirects=True).request.path, '/client/setup')

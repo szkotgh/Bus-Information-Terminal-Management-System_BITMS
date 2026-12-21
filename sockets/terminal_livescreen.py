@@ -7,9 +7,10 @@ from flask_socketio import emit, join_room, leave_room
 
 from middleware.auth import login_required, socket_token_or_login_required, socket_token_required
 from modules.extensions import socketio
+from sockets.latency import SCREEN, forget_probe
 
 
-NS = '/terminal/livescreen'
+NS = SCREEN
 # Socket.IO runs in one threaded worker. Serialize room transitions with the
 # cached frame so a second viewer never misses an otherwise static image.
 lock = RLock()
@@ -46,6 +47,7 @@ def _leave(sid):
 
 @socketio.on('disconnect', namespace=NS)
 def handle_socket_disconnect(reason=None):
+    forget_probe()
     with lock:
         sid = request.sid
         if sid in viewers:
@@ -55,6 +57,11 @@ def handle_socket_disconnect(reason=None):
         if tid is not None and tid not in displays.values():
             latest.pop(tid, None)
             emit('stream_online', False, to=f'terminal:{tid}')
+
+
+@socketio.on('terminal_ping', namespace=NS)
+def handle_terminal_ping():
+    return request.sid in displays
 
 
 @socketio.on('join_terminal', namespace=NS)
