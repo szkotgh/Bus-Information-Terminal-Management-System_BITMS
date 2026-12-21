@@ -25,6 +25,7 @@ class AudioSession(NamedTuple):
     number: int
     login_id: int
     terminal_id: int
+    announcements: bool
 
 
 # Socket.IO runs in one threaded worker. Serialize room transitions with the
@@ -34,6 +35,7 @@ viewers = {}     # authenticated browser sid -> selected terminal or None
 displays = {}    # authenticated display sid -> terminal
 latest = {}      # terminal -> last WebP, only while being viewed
 audio_displays = set()
+announcement_displays = set()
 audio_sessions = {}  # viewer sid -> AudioSession
 audio_watcher = None
 
@@ -76,9 +78,21 @@ def _audio_display(tid):
     return next((sid for sid in audio_displays if displays.get(sid) == tid), None)
 
 
+def _audio_ready(display, to):
+    ice = _ice_servers()
+    emit('audio_ready', (ice, True) if display in announcement_displays else ice, to=to)
+
+
+def _listening(display):
+    return any(a.announcements and a.display == display for a in audio_sessions.values())
+
+
 def _stop_audio(viewer):
     audio = audio_sessions.pop(viewer, None)
-    if audio:
+    if audio and audio.announcements:
+        if not _listening(audio.display):
+            emit('announcement_listen', False, to=audio.display)
+    elif audio:
         emit('audio_stop', audio.key, to=audio.display)
 
 
@@ -93,12 +107,14 @@ def handle_socket_connect(auth=None):
         displays[request.sid] = tid
         if isinstance(auth, dict) and auth.get('role') == 'display' and auth.get('audio') is True:
             audio_displays.add(request.sid)
+            if auth.get('announcements') is True:
+                announcement_displays.add(request.sid)
         join_room(f'display:{tid}')
         if tid in viewers.values():
             emit('preview', True)
             emit('stream_online', True, to=f'terminal:{tid}')
             if request.sid in audio_displays:
-                emit('audio_ready', _ice_servers(), to=f'terminal:{tid}')
+                _audio_ready(request.sid, f'terminal:{tid}')
 
 
 def _leave(sid):
@@ -123,12 +139,13 @@ def handle_socket_disconnect(reason=None):
             del viewers[sid]
         tid = displays.pop(sid, None)
         audio_displays.discard(sid)
+        announcement_displays.discard(sid)
         for viewer, audio in list(audio_sessions.items()):
             if audio.display == sid:
                 del audio_sessions[viewer]
                 emit('audio_answer', {'number': audio.number, 'error': 'offline'}, to=viewer)
-                if _audio_display(tid):
-                    emit('audio_ready', _ice_servers(), to=viewer)
+                if replacement := _audio_display(tid):
+                    _audio_ready(replacement, viewer)
         if tid is not None and tid not in displays.values():
             latest.pop(tid, None)
             emit('stream_online', False, to=f'terminal:{tid}')
@@ -157,8 +174,8 @@ def handle_join_terminal(terminal_id):
         viewers[sid] = tid
         join_room(f'terminal:{tid}')
         emit('stream_online', tid in displays.values())
-        if _audio_display(tid):
-            emit('audio_ready', _ice_servers())
+        if display := _audio_display(tid):
+            _audio_ready(display, sid)
         if first:
             emit('preview', True, to=f'display:{tid}')
         elif tid in latest:
@@ -191,24 +208,52 @@ def handle_audio_offer(data):
     # or SDP is broadcast or stored in the frame cache.
     if not isinstance(data, dict) or type(data.get('number')) is not int:
         return False
-    if not _audio_sdp(data.get('sdp'), 'recvonly'):
+    announcements = data.get('announcements') is True
+    if not announcements and not _audio_sdp(data.get('sdp'), 'recvonly'):
         return False
     with lock:
         viewer = request.sid
         tid = viewers.get(viewer)
         display = _audio_display(tid) if tid is not None else None
-        if not display:
+        if not display or (announcements and display not in announcement_displays):
             return False
         previous = audio_sessions.get(viewer)
         if previous and previous.number >= data['number']:
             return False
         _stop_audio(viewer)
         key = secrets.token_hex(16)
-        audio_sessions[viewer] = AudioSession(display, key, data['number'], g.session.data['id'], tid)
+        first = announcements and not _listening(display)
+        audio_sessions[viewer] = AudioSession(display, key, data['number'], g.session.data['id'], tid, announcements)
         if audio_watcher is None:
             audio_watcher = socketio.start_background_task(_watch_audio)
-        emit('audio_offer', {'key': key, 'sdp': data['sdp'], 'ice': _ice_servers()}, to=display)
+        if first:
+            emit('announcement_listen', True, to=display)
+        elif not announcements:
+            emit('audio_offer', {'key': key, 'sdp': data['sdp'], 'ice': _ice_servers()}, to=display)
         return True
+
+
+@socketio.on('announcement_frame', namespace=NS)
+@socket_token_required
+def handle_announcement_frame(data=None):
+    # One bounded 100 ms block for all listeners. Never cache announcements.
+    if data is not None:
+        if not isinstance(data, dict) or type(data.get('rate')) is not int or not 8000 <= data['rate'] <= 48000:
+            return
+        pcm = data.get('pcm')
+        if not isinstance(pcm, str) or not 0 < len(pcm) <= 12800:
+            return
+        try:
+            size = len(base64.b64decode(pcm, validate=True))
+        except ValueError:
+            return
+        if size % 2 or size > data['rate'] // 5:
+            return
+        data = {'rate': data['rate'], 'pcm': pcm}
+    with lock:
+        for viewer, audio in audio_sessions.items():
+            if audio.announcements and audio.display == request.sid and audio.terminal_id == g.terminal['id']:
+                emit('announcement_frame', (audio.number, data), to=viewer)
 
 
 @socketio.on('audio_stop', namespace=NS)

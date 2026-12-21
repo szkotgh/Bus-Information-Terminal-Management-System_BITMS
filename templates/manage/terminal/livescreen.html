@@ -48,7 +48,7 @@
 <script type="text/javascript" src="{{ url_for('static', filename='assets/filesize.min.js') }}"></script>
 <script type="module">
     import {watchPing} from "{{ url_for('static', filename='link-ping.js') }}";
-    import {speaker} from "{{ url_for('static', filename='preview-audio.js') }}";
+    import {speaker} from "{{ url_for('static', filename='preview-audio.js', v='2') }}";
     const selector = document.getElementById('terminal-select');
     const screenImage = document.getElementById('live-screen');
     const statusLabel = document.getElementById('status-label');
