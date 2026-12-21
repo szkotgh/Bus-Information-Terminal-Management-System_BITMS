@@ -28,7 +28,12 @@
         </div>
     </div>
     <hr>
-    <div id="terminal-live-screen-info" class="d-flex justify-content-end">
+    <div id="terminal-live-screen-info" class="d-flex align-items-start justify-content-end">
+        <button type="button" id="preview-speaker" class="btn btn-sm p-0 border-0 lh-1 me-auto pe-2"
+                aria-label="음소거" aria-pressed="false" title="음소거" disabled>
+            <i class="bi bi-volume-mute-fill fs-4" aria-hidden="true"></i>
+        </button>
+        <audio id="preview-audio" hidden></audio>
         <span>최초연결:&nbsp;<span id="first-frame-time-label"></span>&nbsp;|&nbsp;<span>최종수신:&nbsp;<span id="last-updated-at-label"></span></span>&nbsp;|&nbsp;<span>FPS:&nbsp;<span id="fps-label"></span></span>&nbsp;|&nbsp;<span>BPS:&nbsp;<span id="bps-label"></span></span>&nbsp;|&nbsp;<span>TDS:&nbsp;<span id="total-data-size-label"></span></span>
     </div>
     <div id="terminal-live-screen" class="d-flex justify-content-center bg-light p-3 border rounded">
@@ -43,6 +48,7 @@
 <script type="text/javascript" src="{{ url_for('static', filename='assets/filesize.min.js') }}"></script>
 <script type="module">
     import {watchPing} from "{{ url_for('static', filename='link-ping.js') }}";
+    import {speaker} from "{{ url_for('static', filename='preview-audio.js') }}";
     const selector = document.getElementById('terminal-select');
     const screenImage = document.getElementById('live-screen');
     const statusLabel = document.getElementById('status-label');
@@ -79,6 +85,7 @@
 
     function stopViewing() {
         watchPing(null);
+        speaker.detach();
         if (socket) {
             socket.removeAllListeners();
             socket.disconnect();
@@ -91,6 +98,7 @@
         if (socket || document.hidden || !selector?.value) return;
         clearScreen('연결 중');
         socket = io('/terminal/livescreen');
+        speaker.attach(socket);
         socket.on('connect', () => socket.emit('join_terminal', selector.value));
         socket.on('connect_error', () => clearScreen('연결 실패'));
         socket.on('disconnect', () => clearScreen('연결 끊김'));

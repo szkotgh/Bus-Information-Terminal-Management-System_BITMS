@@ -57,14 +57,14 @@ class BitmsTests(unittest.TestCase):
         return self.submit(path, dict(username=username, password='Test-Only!2026',
                                       confirm_password='Test-Only!2026', **extra), client)
 
-    def socket_client(self, namespace, token=None, role=None):
+    def socket_client(self, namespace, token=None, role=None, audio=False):
         if not socketio.server:
             socketio.init_app(app, async_mode='threading')
         headers = {'Cf-Connecting-Ip': '127.0.0.1', 'User-Agent': self.client.environ_base['HTTP_USER_AGENT']}
         if token:
             headers['Authorization'] = 'Bearer ' + token
         client = socketio.test_client(app, namespace=namespace, headers=headers,
-                                      auth={'role': role} if role else None,
+                                      auth={'role': role, 'audio': audio} if role else None,
                                       flask_test_client=None if token else self.client)
         self.assertTrue(client.is_connected(namespace))
         self.addCleanup(lambda: client.is_connected(namespace) and client.disconnect(namespace=namespace))
@@ -108,6 +108,78 @@ class BitmsTests(unittest.TestCase):
         self.assertEqual(messages(first), [('stream_online', True)])
         first.emit('leave_terminal', 2, namespace=NS)
         self.assertEqual(messages(b), [('preview', False)])
+
+    @patch.dict(os.environ, AUDIO_ICE_SERVERS='[]')
+    def test_audio_signaling_is_private_and_stops_with_the_viewer(self):
+        self.register()
+        terminal.create_terminal('BIT1', 'one')
+        terminal.create_terminal('BIT2', 'two')
+        a = self.socket_client(NS, 'one', 'display', audio=True)
+        b = self.socket_client(NS, 'two', 'display', audio=True)
+        first, second = self.socket_client(NS), self.socket_client(NS)
+
+        def messages(client):
+            return [(e['name'], e['args'][0]) for e in client.get_received(NS)]
+
+        offer = {'number': 1, 'sdp': 'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=recvonly\r\n'}
+        first.emit('audio_offer', offer, namespace=NS)
+        self.assertFalse(messages(a))
+        for viewer in (first, second):
+            viewer.emit('join_terminal', 1, namespace=NS)
+            self.assertEqual(messages(viewer), [('stream_online', True), ('audio_ready', [])])
+        self.assertEqual(messages(a), [('preview', True)])
+        for sdp in ('', 'm=video 9\na=recvonly', offer['sdp'] + 'm=video 9', 'x' * 20000):
+            first.emit('audio_offer', dict(offer, sdp=sdp), namespace=NS)
+        self.assertFalse(messages(a))
+        first.emit('audio_offer', offer, namespace=NS)
+        second.emit('audio_offer', offer, namespace=NS)
+        offers = messages(a)
+        self.assertEqual([event for event, _ in offers], ['audio_offer', 'audio_offer'])
+        self.assertFalse(messages(b))
+        key, other = [data['key'] for _, data in offers]
+        self.assertNotEqual(key, other)
+        answer = dict(key=key, sdp=offer['sdp'].replace('recvonly', 'sendonly'))
+        b.emit('audio_answer', answer, namespace=NS)
+        self.assertFalse(messages(first))
+        a.emit('audio_answer', answer, namespace=NS)
+        self.assertEqual(messages(first), [('audio_answer', {'number': 1, 'sdp': answer['sdp']})])
+        self.assertFalse(messages(second))
+        first.emit('audio_stop', 0, namespace=NS)
+        self.assertFalse(messages(a))
+        first.emit('audio_stop', 1, namespace=NS)
+        self.assertEqual(messages(a), [('audio_stop', key)])
+        a.emit('audio_answer', answer, namespace=NS)
+        self.assertFalse(messages(first))
+        first.emit('audio_offer', dict(offer, number=2), namespace=NS)
+        resumed = messages(a)[0][1]['key']
+        first.emit('join_terminal', 2, namespace=NS)
+        self.assertEqual(messages(a), [('audio_stop', resumed)])
+        second.disconnect(namespace=NS)
+        self.assertEqual(messages(a), [('audio_stop', other), ('preview', False)])
+        messages(first)
+        first.emit('audio_offer', dict(offer, number=3), namespace=NS)
+        b.disconnect(namespace=NS)
+        self.assertEqual(messages(first), [('audio_answer', {'number': 3, 'error': 'offline'}),
+                                           ('stream_online', False)])
+
+    def test_revoked_viewer_cannot_continue_direct_audio(self):
+        from db.domain import session
+        from sockets.terminal_livescreen import _expire_audio
+
+        self.register()
+        terminal.create_terminal('BIT1', 'one')
+        display = self.socket_client(NS, 'one', 'display', audio=True)
+        viewer = self.socket_client(NS)
+        viewer.emit('join_terminal', 1, namespace=NS)
+        viewer.emit('audio_offer', {'number': 1, 'sdp': 'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=recvonly\r\n'},
+                    namespace=NS)
+        display.get_received(NS)
+        _expire_audio()
+        self.assertTrue(viewer.is_connected(NS))
+        session.deactivate_all_sessions()
+        _expire_audio()
+        self.assertFalse(viewer.is_connected(NS))
+        self.assertEqual([e['name'] for e in display.get_received(NS)], ['audio_stop', 'preview'])
 
     def test_status_and_command_belong_to_daemon(self):
         self.register()
