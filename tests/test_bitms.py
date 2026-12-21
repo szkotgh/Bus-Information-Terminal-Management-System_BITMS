@@ -758,7 +758,7 @@ class BitmsTests(unittest.TestCase):
         ssml = synthesize.call_args.args[0]['input']['ssml']
         self.assertEqual([c.args[0]['input'] for c in synthesize.call_args_list[:2]],
                          [{'text': '육십육번'}, {'text': '육십육 다시 사번'}])
-        self.assertEqual(re.sub('<[^>]+>', '', ssml), '버스가 잠시 후 고진역입구무수막 방면역에 도착합니다.')
+        self.assertEqual(re.sub('<[^>]+>', '', ssml), '버스가 잠시 후 고진역입구무수막 방면 정류소에 도착합니다.')
         self.assertEqual(ssml.count('<break '), 2)
         self.assertEqual(self.client.post(url, json=data, headers=other).status_code, 200)
         self.assertEqual(synthesize.call_count, 3)
@@ -772,7 +772,7 @@ class BitmsTests(unittest.TestCase):
         with conn:
             conn.execute("UPDATE playlist_item SET value2='' WHERE id=1")
         self.assertEqual(self.client.post(url, json=data, headers=headers).status_code, 200)
-        self.assertIn('고진역입구역에 도착합니다.', synthesize.call_args.args[0]['input']['ssml'])
+        self.assertIn('고진역입구 정류소에 도착합니다.', synthesize.call_args.args[0]['input']['ssml'])
         self.assertEqual(synthesize.call_count, 5)
         with conn:
             conn.execute("UPDATE playlist_item SET is_active=0 WHERE id=1")
@@ -836,6 +836,12 @@ class BitmsTests(unittest.TestCase):
         self.assertEqual(synthesize.call_count, 4)
         self.assertEqual(synthesize.call_args.args[0]['input'], {'text': '칠번'})
         self.assertEqual(used() - before, len('칠번'))
+
+    def test_bus_stop_suffix_preserves_actual_station_name(self):
+        data = {'routes': ['7']}
+        self.assertIn('고진역 정류소에 도착합니다.', speech.announcement(data, '고진역'))
+        self.assertIn('시청 정류소에 도착합니다.', speech.announcement(data, '시청 정류소'))
+        self.assertNotIn('정류소 정류소', speech.announcement(data, '시청 정류소'))
 
     @patch.dict(os.environ, GOOGLE_TTS_DAILY_CHARS='0')
     def test_existing_whole_announcement_is_preserved(self):

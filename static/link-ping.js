@@ -10,7 +10,7 @@ function tick() {
             document.getElementById(link).textContent = '—';
         }
     }
-    if (active?.connected && !document.hidden && now >= next) {
+    if (active?.connected && now >= next) {
         next = now + 5000;
         active.emit('measure_links');
     }

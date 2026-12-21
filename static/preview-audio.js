@@ -26,7 +26,8 @@ function clearAnnouncement() {
 
 function receiveAnnouncement(request, frame) {
     if (request !== number || !context) return;
-    if (!frame) return clearAnnouncement();
+    // Let the last scheduled samples finish after the device signals EOF.
+    if (!frame) return;
     const raw = atob(frame.pcm);
     const buffer = context.createBuffer(1, raw.length / 2, frame.rate);
     const channel = buffer.getChannelData(0);
@@ -63,7 +64,7 @@ function stop() {
 }
 
 async function start() {
-    if (peer || context || !socket?.connected || !iceServers || document.hidden || muted) return;
+    if (peer || context || !socket?.connected || !iceServers || muted) return;
     const current = ++number;
     try {
         if (announcements) {

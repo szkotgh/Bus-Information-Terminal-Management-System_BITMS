@@ -54,9 +54,9 @@ def _parts(data, station_name, label):
     if station_name:
         destination = escape(station_name)
         if label:
-            destination += f'<break time="240ms"/>{escape(label)}<break time="180ms"/>역'
-        elif not station_name.endswith('역'):
-            destination += '역'
+            destination += f'<break time="240ms"/>{escape(label)}<break time="180ms"/>'
+        if not (label or station_name).endswith('정류소'):
+            destination += ' 정류소'
         destination += '에 '
     return numbers, f'버스가 {when} {destination}도착합니다.'
 
